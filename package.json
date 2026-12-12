@@ -1,0 +1,44 @@
+{
+  "name": "qris-kit",
+  "version": "0.1.0",
+  "description": "Read, check and convert QRIS payment codes: add an amount to a static QRIS, verify the CRC, and print price-tag sheets",
+  "type": "module",
+  "license": "MIT",
+  "author": "Ryan Budianto",
+  "keywords": ["qris", "emvco", "qr", "indonesia", "payments", "umkm"],
+  "main": "./dist/lib/index.js",
+  "types": "./dist/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "import": "./dist/lib/index.js"
+    }
+  },
+  "bin": {
+    "qris-kit": "./dist/cli/index.js"
+  },
+  "files": ["dist/lib", "dist/cli"],
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:lib && npm run build:web",
+    "build:lib": "tsc -p tsconfig.lib.json",
+    "build:web": "vue-tsc --noEmit -p tsconfig.app.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.1"
+  }
+}
