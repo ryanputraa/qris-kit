@@ -36,13 +36,13 @@ payment data leaves the customer's device.
 ## Command line
 
 ```bash
-npm run build:lib
-npx qris-kit check  "$QRIS"                         # OK, or a list of problems
-npx qris-kit decode "$QRIS"                         # JSON with every field
-npx qris-kit amount "$QRIS" "Rp 25.000"             # prints the new payload
-npx qris-kit amount "$QRIS" 150000 --fee-percent 0.7 --bill INV-0042
-npx qris-kit static "$DYNAMIC_QRIS"                 # strip amount and fee again
-echo "$QRIS" | npx qris-kit check -                 # read from stdin
+npm run build:lib && npm link          # puts qris-kit on your PATH
+qris-kit check  "$QRIS"                         # OK, or a list of problems
+qris-kit decode "$QRIS"                         # JSON with every field
+qris-kit amount "$QRIS" "Rp 25.000"             # prints the new payload
+qris-kit amount "$QRIS" 150000 --fee-percent 0.7 --bill INV-0042
+qris-kit static "$DYNAMIC_QRIS"                 # strip amount and fee again
+echo "$QRIS" | qris-kit check -                 # read from stdin
 ```
 
 `check` exits with status 1 when it finds an error, so it can guard a print job or CI step.
