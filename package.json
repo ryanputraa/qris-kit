@@ -5,7 +5,14 @@
   "type": "module",
   "license": "MIT",
   "author": "Ryan Budianto",
-  "keywords": ["qris", "emvco", "qr", "indonesia", "payments", "umkm"],
+  "keywords": [
+    "qris",
+    "emvco",
+    "qr",
+    "indonesia",
+    "payments",
+    "umkm"
+  ],
   "main": "./dist/lib/index.js",
   "types": "./dist/lib/index.d.ts",
   "exports": {
@@ -17,7 +24,10 @@
   "bin": {
     "qris-kit": "./dist/cli/index.js"
   },
-  "files": ["dist/lib", "dist/cli"],
+  "files": [
+    "dist/lib",
+    "dist/cli"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "npm run build:lib && npm run build:web",
@@ -36,6 +46,8 @@
     "@types/node": "^22.0.0",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
     "vite": "^8.4.2",
     "vitest": "^5.1.2",
