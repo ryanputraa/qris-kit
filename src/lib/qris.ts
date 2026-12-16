@@ -1,76 +1,136 @@
+import { MAX_AMOUNT_LENGTH, formatAmount, formatPercent } from "./amount.js";
+import { cleanPayload } from "./clean.js";
 import { crc16 } from "./crc.js";
-import { encodeTlv, findField, parseTlv, type TlvField } from "./tlv.js";
+import { ADDITIONAL_KEYS, MERCHANT_CRITERIA, QRIS_GLOBAL_ID } from "./spec.js";
+import { charLength, encodeTlv, findField, isTemplate, parseTlv, type TlvField } from "./tlv.js";
 
+/** Tag 01: `11` is a static code (payer enters the amount), `12` a dynamic one. */
 export type Initiation = "static" | "dynamic" | "unknown";
 
+/** A merchant account information template (tags 26-51). */
 export interface MerchantAccount {
+  /** Template tag, e.g. `"26"` or `"51"`. */
   tag: string;
+  /** Sub-tag 00, a reverse domain name such as `"ID.CO.QRIS.WWW"`. */
   globalId?: string;
+  /** Sub-tag 01, the merchant PAN. */
   pan?: string;
+  /** Sub-tag 02, the merchant id (the NMID in the national QRIS template). */
   merchantId?: string;
+  /** Sub-tag 03, the business size code (`UMI`, `UKE`, `UME`, `UBE`, `URE`). */
   criteria?: string;
 }
 
+/**
+ * Tip or convenience fee (tags 55 to 57):
+ * `prompt` is `55=01` (the payer's app asks for a tip), `fixed` is `55=02` with a
+ * rupiah fee in tag 56, `percent` is `55=03` with a percentage in tag 57.
+ */
 export type Fee =
   | { type: "prompt" }
   | { type: "fixed"; value: string }
   | { type: "percent"; value: string };
 
+/** Everything {@link decode} reads from a payload. */
 export interface QrisInfo {
+  /** Tag 00, `"01"` in every valid code. */
   payloadFormat?: string;
+  /** Tag 01 as a word. */
   initiation: Initiation;
+  /** Tag 59. */
   merchantName?: string;
+  /** Tag 60. */
   merchantCity?: string;
+  /** Tag 61. */
   postalCode?: string;
+  /** Tag 58, `"ID"` for QRIS. */
   countryCode?: string;
+  /** Tag 53, ISO 4217 numeric; `"360"` is IDR. */
   currency?: string;
+  /** Tag 52, ISO 18245 merchant category code. */
   categoryCode?: string;
+  /** Tag 54, exactly as written in the payload. */
   amount?: string;
+  /** Tags 55 to 57. */
   fee?: Fee;
+  /** National Merchant ID: sub-tag 02 of the template whose sub-tag 00 is `ID.CO.QRIS.WWW`. */
   nmid?: string;
+  /** Business size code from the national QRIS template. */
   criteria?: string;
+  /** Indonesian name of `criteria`, e.g. `"Usaha Mikro"`. */
   criteriaLabel?: string;
+  /** Every merchant account template (tags 26-51), in payload order. */
   accounts: MerchantAccount[];
+  /** Tag 62 sub-fields by name (`billNumber`, `terminalLabel`, ...; unknown ones as `tagNN`). */
   additional: Record<string, string>;
+  /** Tag 64: the merchant name and city in another language. */
+  alternateLanguage?: { language?: string; merchantName?: string; merchantCity?: string };
+  /** Tag 63 compared with the checksum of the rest of the payload. */
   crc: { value?: string; expected?: string; valid: boolean };
 }
 
+/** Machine-readable kind of an {@link Issue}. */
+export type IssueCode =
+  | "malformed"
+  | "order"
+  | "missing"
+  | "duplicate"
+  | "empty"
+  | "format"
+  | "length"
+  | "template"
+  | "no-account"
+  | "not-qris"
+  | "nmid"
+  | "initiation"
+  | "currency"
+  | "country"
+  | "amount"
+  | "static-amount"
+  | "dynamic-no-amount"
+  | "fee"
+  | "crc"
+  | "crc-case";
+
+/** One problem found by {@link validate}. */
 export interface Issue {
+  /** Errors make a code unusable; warnings are worth a look but do not block conversion. */
   level: "error" | "warning";
-  code: string;
+  /** What kind of problem it is. */
+  code: IssueCode;
+  /** English explanation, suitable for showing to a person. */
   message: string;
+  /** The field concerned, as a tag (`"54"`) or a path (`"62.01"`). */
+  tag?: string;
 }
 
+/** Options for {@link toDynamic}. */
 export interface DynamicOptions {
-  /** Amount in rupiah, e.g. 25000 or "25000" or "25000.50". */
+  /** Amount in rupiah: `25000`, `"25000"` or `"25000.50"`. Use {@link parseRupiah} for typed input. */
   amount: number | string;
-  fee?: Fee;
-  billNumber?: string;
-  referenceLabel?: string;
-  terminalLabel?: string;
+  /** Tip or convenience fee. Any fee in the source code is removed first. */
+  fee?: Fee | undefined;
+  /** Tag 62.01. `undefined` keeps the current value; `""` removes it. At most 25 characters. */
+  billNumber?: string | undefined;
+  /** Tag 62.05. Same rules as `billNumber`. */
+  referenceLabel?: string | undefined;
+  /** Tag 62.07. Same rules as `billNumber`. */
+  terminalLabel?: string | undefined;
 }
 
-const CRITERIA: Record<string, string> = {
-  UMI: "Usaha Mikro",
-  UKE: "Usaha Kecil",
-  UME: "Usaha Menengah",
-  UBE: "Usaha Besar",
-  URE: "Usaha Reguler",
-};
+/** Thrown by {@link toDynamic} and {@link toStatic} when the source payload has errors. */
+export class QrisError extends Error {
+  /** The errors {@link validate} found. */
+  public readonly issues: readonly Issue[];
 
-const ADDITIONAL_NAMES: Record<string, string> = {
-  "01": "billNumber",
-  "02": "mobileNumber",
-  "03": "storeLabel",
-  "04": "loyaltyNumber",
-  "05": "referenceLabel",
-  "06": "customerLabel",
-  "07": "terminalLabel",
-  "08": "purposeOfTransaction",
-  "09": "additionalConsumerDataRequest",
-};
+  constructor(issues: readonly Issue[]) {
+    super(`The QRIS is not valid: ${issues[0]?.message ?? "unknown problem"}`);
+    this.name = "QrisError";
+    this.issues = issues;
+  }
+}
 
-const MANDATORY: Array<[string, string]> = [
+const MANDATORY: ReadonlyArray<readonly [string, string]> = [
   ["00", "payload format indicator"],
   ["52", "merchant category code"],
   ["53", "transaction currency"],
@@ -80,256 +140,467 @@ const MANDATORY: Array<[string, string]> = [
   ["63", "CRC"],
 ];
 
-const QRIS_GLOBAL_ID = "ID.CO.QRIS.WWW";
+/** Maximum lengths EMVCo sets for the free-text fields people tend to over-fill. */
+const MAX_LENGTH: Readonly<Record<string, number>> = { "59": 25, "60": 15, "61": 10 };
 
-/** Remove whitespace and line breaks that sneak in when a payload is copied. */
-export function cleanPayload(payload: string): string {
-  return payload.replace(/[\r\n\t]/g, "").trim();
+const isAccountTag = (id: string): boolean => Number(id) >= 26 && Number(id) <= 51;
+
+function readCrc(fields: readonly TlvField[], payload: string): QrisInfo["crc"] {
+  const last = fields[fields.length - 1];
+  if (!last || last.id !== "63" || charLength(last.value) !== 4) return { valid: false };
+  // The CRC covers everything up to and including "6304": all but the last 4 characters.
+  const expected = crc16(Array.from(payload).slice(0, -4).join(""));
+  return { value: last.value, expected, valid: last.value.toUpperCase() === expected };
 }
 
-function checkCrc(payload: string): QrisInfo["crc"] {
-  const at = payload.lastIndexOf("6304");
-  if (at < 0 || at + 8 !== payload.length) return { valid: false };
-  const value = payload.slice(at + 4).toUpperCase();
-  const expected = crc16(payload.slice(0, at + 4));
-  return { value, expected, valid: value === expected };
-}
-
-function account(field: TlvField): MerchantAccount {
+function readAccount(field: TlvField): MerchantAccount {
   const c = field.children ?? [];
-  return {
+  return defined<MerchantAccount>({
     tag: field.id,
     globalId: findField(c, "00")?.value,
     pan: findField(c, "01")?.value,
     merchantId: findField(c, "02")?.value,
     criteria: findField(c, "03")?.value,
-  };
+  });
 }
 
-function readFee(fields: TlvField[]): Fee | undefined {
-  const indicator = findField(fields, "55")?.value;
-  if (indicator === "01") return { type: "prompt" };
-  if (indicator === "02") return { type: "fixed", value: findField(fields, "56")?.value ?? "" };
-  if (indicator === "03") return { type: "percent", value: findField(fields, "57")?.value ?? "" };
-  return undefined;
+function readFee(fields: readonly TlvField[]): Fee | undefined {
+  switch (findField(fields, "55")?.value) {
+    case "01":
+      return { type: "prompt" };
+    case "02":
+      return { type: "fixed", value: findField(fields, "56")?.value ?? "" };
+    case "03":
+      return { type: "percent", value: findField(fields, "57")?.value ?? "" };
+    default:
+      return undefined;
+  }
 }
 
-/** Decode a QRIS / EMVCo merchant-presented payload into readable fields. */
+/** Drop keys whose value is undefined, so results stay tidy when printed or compared. */
+function defined<T extends object>(obj: { [K in keyof T]-?: T[K] | undefined }): T {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T;
+}
+
+/**
+ * Read a QRIS (or any EMVCo merchant-presented) payload into named fields.
+ *
+ * Decoding does not judge the payload; use {@link validate} for that. The CRC is
+ * checked, though, and reported in `crc`.
+ *
+ * @throws {@link TlvError} when the payload is not valid TLV
+ */
 export function decode(payload: string): QrisInfo {
   const clean = cleanPayload(payload);
   const fields = parseTlv(clean);
-  const accounts = fields.filter((f) => Number(f.id) >= 26 && Number(f.id) <= 51).map(account);
+  const value = (id: string): string | undefined => findField(fields, id)?.value;
+  const accounts = fields.filter((f) => isAccountTag(f.id)).map(readAccount);
   const qris = accounts.find((a) => a.globalId === QRIS_GLOBAL_ID);
   const additional: Record<string, string> = {};
   for (const child of findField(fields, "62")?.children ?? []) {
-    additional[ADDITIONAL_NAMES[child.id] ?? `tag${child.id}`] = child.value;
+    additional[ADDITIONAL_KEYS[child.id] ?? `tag${child.id}`] = child.value;
   }
-  const poi = findField(fields, "01")?.value;
-  const criteria = qris?.criteria;
-  return {
-    payloadFormat: findField(fields, "00")?.value,
+  const language = findField(fields, "64")?.children;
+  const poi = value("01");
+  return defined<QrisInfo>({
+    payloadFormat: value("00"),
     initiation: poi === "11" ? "static" : poi === "12" ? "dynamic" : "unknown",
-    merchantName: findField(fields, "59")?.value,
-    merchantCity: findField(fields, "60")?.value,
-    postalCode: findField(fields, "61")?.value,
-    countryCode: findField(fields, "58")?.value,
-    currency: findField(fields, "53")?.value,
-    categoryCode: findField(fields, "52")?.value,
-    amount: findField(fields, "54")?.value,
+    merchantName: value("59"),
+    merchantCity: value("60"),
+    postalCode: value("61"),
+    countryCode: value("58"),
+    currency: value("53"),
+    categoryCode: value("52"),
+    amount: value("54"),
     fee: readFee(fields),
     nmid: qris?.merchantId,
-    criteria,
-    criteriaLabel: criteria ? CRITERIA[criteria] : undefined,
+    criteria: qris?.criteria,
+    criteriaLabel: qris?.criteria ? MERCHANT_CRITERIA[qris.criteria] : undefined,
     accounts,
     additional,
-    crc: checkCrc(clean),
-  };
+    alternateLanguage: language
+      ? defined<NonNullable<QrisInfo["alternateLanguage"]>>({
+          language: findField(language, "00")?.value,
+          merchantName: findField(language, "01")?.value,
+          merchantCity: findField(language, "02")?.value,
+        })
+      : undefined,
+    crc: readCrc(fields, clean),
+  });
 }
 
-/** Check a payload against the EMVCo/QRIS rules that matter in practice. */
+function checkAmountValue(tag: string, label: string, value: string, issues: Issue[]): void {
+  if (!/^\d+(?:\.\d{0,2})?$/.test(value) || !(Number(value) > 0)) {
+    issues.push({
+      level: "error",
+      code: "amount",
+      tag,
+      message: `${label} "${value}" must be a number greater than zero with at most 2 decimals.`,
+    });
+  } else if (value.length > MAX_AMOUNT_LENGTH) {
+    issues.push({
+      level: "error",
+      code: "length",
+      tag,
+      message: `${label} "${value}" is longer than ${MAX_AMOUNT_LENGTH} characters.`,
+    });
+  } else if (/^0\d|\.$/.test(value)) {
+    issues.push({
+      level: "warning",
+      code: "amount",
+      tag,
+      message: `${label} "${value}" has a leading zero or a trailing dot; some apps may misread it.`,
+    });
+  }
+}
+
+function checkTemplate(field: TlvField, issues: Issue[]): void {
+  const { id, children } = field;
+  if (!children) {
+    issues.push({
+      level: "error",
+      code: "template",
+      tag: id,
+      message: `Tag ${id} should contain nested fields but its content is not valid TLV.`,
+    });
+    return;
+  }
+  const seen = new Set<string>();
+  for (const child of children) {
+    const path = `${id}.${child.id}`;
+    if (seen.has(child.id)) {
+      issues.push({ level: "error", code: "duplicate", tag: path, message: `Sub-field ${path} appears more than once.` });
+    }
+    seen.add(child.id);
+    if (child.value === "") {
+      issues.push({ level: "error", code: "empty", tag: path, message: `Sub-field ${path} is empty.` });
+    }
+    const n = Number(child.id);
+    if (id === "62" && n >= 1 && n <= 8 && charLength(child.value) > 25) {
+      issues.push({
+        level: "warning",
+        code: "length",
+        tag: path,
+        message: `Sub-field ${path} is ${charLength(child.value)} characters; the limit is 25.`,
+      });
+    }
+  }
+  if ((isAccountTag(id) || Number(id) >= 80) && !seen.has("00")) {
+    issues.push({
+      level: "warning",
+      code: "missing",
+      tag: `${id}.00`,
+      message: `Template ${id} has no globally unique identifier (sub-field 00).`,
+    });
+  }
+  if (id === "64") {
+    for (const sub of ["00", "01"]) {
+      if (!seen.has(sub)) {
+        issues.push({
+          level: "warning",
+          code: "missing",
+          tag: `64.${sub}`,
+          message: `Language template is missing sub-field ${sub}.`,
+        });
+      }
+    }
+  }
+}
+
+function checkField(field: TlvField, issues: Issue[]): void {
+  const { id, value } = field;
+  const error = (code: IssueCode, message: string): void => {
+    issues.push({ level: "error", code, tag: id, message });
+  };
+  if (value === "") {
+    error("empty", `Tag ${id} is empty.`);
+    return;
+  }
+  switch (id) {
+    case "00":
+      if (value !== "01") error("format", `Tag 00 (payload format) is "${value}" but must be "01".`);
+      break;
+    case "01":
+      if (value !== "11" && value !== "12") {
+        error("initiation", `Tag 01 (point of initiation) is "${value}" but must be "11" (static) or "12" (dynamic).`);
+      }
+      break;
+    case "52":
+      if (!/^\d{4}$/.test(value)) error("format", `Merchant category code "${value}" must be 4 digits.`);
+      break;
+    case "53":
+      if (!/^\d{3}$/.test(value)) error("format", `Currency "${value}" must be a 3-digit ISO 4217 code.`);
+      break;
+    case "54":
+      checkAmountValue("54", "Amount", value, issues);
+      break;
+    case "55":
+      if (!["01", "02", "03"].includes(value)) {
+        error("fee", `Tip indicator "${value}" must be 01 (prompt), 02 (fixed fee) or 03 (percentage).`);
+      }
+      break;
+    case "56":
+      checkAmountValue("56", "Fixed fee", value, issues);
+      break;
+    case "57":
+      if (!/^\d{1,2}(?:\.\d{1,2})?$/.test(value) || !(Number(value) > 0)) {
+        error("fee", `Percentage fee "${value}" must be between 0.01 and 99.99.`);
+      }
+      break;
+    case "58":
+      if (!/^[A-Z]{2}$/.test(value)) error("format", `Country code "${value}" must be 2 capital letters.`);
+      break;
+    case "63":
+      if (!/^[0-9A-Fa-f]{4}$/.test(value)) error("crc", `Tag 63 (CRC) must be 4 hex characters, not "${value}".`);
+      break;
+  }
+  const max = MAX_LENGTH[id];
+  if (max !== undefined && charLength(value) > max) {
+    issues.push({
+      level: "warning",
+      code: "length",
+      tag: id,
+      message: `Tag ${id} is ${charLength(value)} characters; EMVCo allows at most ${max}.`,
+    });
+  }
+  if (isTemplate(id)) checkTemplate(field, issues);
+}
+
+function checkFee(fields: readonly TlvField[], issues: Issue[]): void {
+  const tip = findField(fields, "55")?.value;
+  const has = (id: string): boolean => findField(fields, id) !== undefined;
+  const error = (tag: string, message: string): void => {
+    issues.push({ level: "error", code: "fee", tag, message });
+  };
+  if (has("56") && tip !== "02") error("56", "Tag 56 (fixed fee) is only allowed when tag 55 is 02.");
+  if (has("57") && tip !== "03") error("57", "Tag 57 (percentage fee) is only allowed when tag 55 is 03.");
+  if (tip === "02" && !has("56")) error("56", "Tag 55 is 02 (fixed fee) but tag 56 is missing.");
+  if (tip === "03" && !has("57")) error("57", "Tag 55 is 03 (percentage fee) but tag 57 is missing.");
+}
+
+/**
+ * Check a payload against the EMVCo merchant-presented QR rules and the QRIS
+ * conventions that matter in practice: structure, mandatory tags and their formats,
+ * template contents, tip and fee consistency, and the CRC.
+ *
+ * Never throws: malformed input comes back as a `malformed` error.
+ *
+ * @returns the problems found; an empty array means the code is sound
+ */
 export function validate(payload: string): Issue[] {
-  const issues: Issue[] = [];
   const clean = cleanPayload(payload);
+  if (!clean) return [{ level: "error", code: "malformed", message: "The payload is empty." }];
   let fields: TlvField[];
   try {
     fields = parseTlv(clean);
   } catch (err) {
-    return [{ level: "error", code: "malformed", message: (err as Error).message }];
+    return [{ level: "error", code: "malformed", message: `Not a valid QR payload: ${(err as Error).message}.` }];
   }
+  const issues: Issue[] = [];
   const ids = fields.map((f) => f.id);
+  const crcLast = ids[ids.length - 1] === "63";
+
   if (ids[0] !== "00") {
-    issues.push({ level: "error", code: "order", message: "Tag 00 must come first." });
+    issues.push({ level: "error", code: "order", tag: "00", message: "Tag 00 (payload format) must come first." });
   }
-  if (ids[ids.length - 1] !== "63") {
-    issues.push({ level: "error", code: "order", message: "Tag 63 (CRC) must come last." });
+  if (ids.includes("63") && !crcLast) {
+    issues.push({ level: "error", code: "order", tag: "63", message: "Tag 63 (CRC) must be the last field." });
   }
   for (const [id, name] of MANDATORY) {
     if (!ids.includes(id)) {
-      issues.push({ level: "error", code: `missing-${id}`, message: `Missing tag ${id} (${name}).` });
+      issues.push({ level: "error", code: "missing", tag: id, message: `Missing tag ${id} (${name}).` });
     }
   }
-  const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
-  for (const id of new Set(duplicates)) {
-    issues.push({ level: "error", code: "duplicate", message: `Tag ${id} appears more than once.` });
+  if (!ids.includes("01")) {
+    issues.push({ level: "warning", code: "missing", tag: "01", message: "Missing tag 01 (point of initiation)." });
+  }
+  for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) {
+    issues.push({ level: "error", code: "duplicate", tag: id, message: `Tag ${id} appears more than once.` });
   }
   if (!fields.some((f) => Number(f.id) >= 2 && Number(f.id) <= 51)) {
-    issues.push({ level: "error", code: "no-account", message: "No merchant account (tags 02-51)." });
+    issues.push({ level: "error", code: "no-account", message: "No merchant account information (tags 02 to 51)." });
   }
-  if (findField(fields, "00") && findField(fields, "00")?.value !== "01") {
-    issues.push({ level: "error", code: "format", message: "Tag 00 should be 01." });
-  }
-  for (const f of fields) {
-    if (Number(f.id) >= 26 && Number(f.id) <= 51 && !f.children) {
-      issues.push({
-        level: "error",
-        code: "template",
-        message: `Merchant account tag ${f.id} is not valid TLV.`,
-      });
-    }
-  }
+  for (const field of fields) checkField(field, issues);
+  checkFee(fields, issues);
+
   const info = decode(clean);
-  if (!info.crc.valid) {
+  if (info.crc.expected !== undefined && !info.crc.valid) {
     issues.push({
       level: "error",
       code: "crc",
-      message: info.crc.expected
-        ? `CRC is ${info.crc.value} but should be ${info.crc.expected}; the payload was changed or mistyped.`
-        : "Tag 63 must be the last field, with 4 hex characters.",
+      tag: "63",
+      message: `The checksum is ${info.crc.value} but should be ${info.crc.expected}: the code was changed or mistyped.`,
     });
+  } else if (info.crc.valid && info.crc.value !== info.crc.expected) {
+    issues.push({
+      level: "warning",
+      code: "crc-case",
+      tag: "63",
+      message: "The checksum is written in lower case; EMVCo uses upper-case hex.",
+    });
+  } else if (crcLast && info.crc.expected === undefined) {
+    issues.push({ level: "error", code: "crc", tag: "63", message: "Tag 63 (CRC) must be exactly 4 characters." });
   }
-  if (info.currency && info.currency !== "360") {
-    issues.push({ level: "warning", code: "currency", message: `Currency ${info.currency} is not IDR (360).` });
+
+  if (info.currency && /^\d{3}$/.test(info.currency) && info.currency !== "360") {
+    issues.push({ level: "warning", code: "currency", tag: "53", message: `Currency ${info.currency} is not IDR (360).` });
   }
-  if (info.countryCode && info.countryCode !== "ID") {
-    issues.push({ level: "warning", code: "country", message: `Country ${info.countryCode} is not ID.` });
+  if (info.countryCode && /^[A-Z]{2}$/.test(info.countryCode) && info.countryCode !== "ID") {
+    issues.push({ level: "warning", code: "country", tag: "58", message: `Country ${info.countryCode} is not ID (Indonesia).` });
   }
-  if (!info.accounts.some((a) => a.globalId === QRIS_GLOBAL_ID)) {
+  const national = info.accounts.find((a) => a.globalId === QRIS_GLOBAL_ID);
+  if (!national) {
     issues.push({
       level: "warning",
       code: "not-qris",
-      message: "No QRIS national account (ID.CO.QRIS.WWW); this may be a non-QRIS EMV code.",
+      message: "No national QRIS template (ID.CO.QRIS.WWW); this may be a non-QRIS EMV code.",
+    });
+  } else if (!national.merchantId) {
+    issues.push({
+      level: "warning",
+      code: "nmid",
+      tag: `${national.tag}.02`,
+      message: "The national QRIS template has no NMID (sub-field 02).",
     });
   }
-  if (info.amount !== undefined && !isValidAmount(info.amount)) {
-    issues.push({ level: "error", code: "amount", message: `Amount "${info.amount}" is not a valid number.` });
-  }
-  if (info.initiation === "static" && info.amount) {
+  if (info.initiation === "static" && info.amount !== undefined) {
     issues.push({
       level: "warning",
       code: "static-amount",
-      message: "Static code (01=11) carries an amount; payer apps expect 01=12 for fixed amounts.",
+      tag: "01",
+      message: "Static code (01=11) carries an amount; payer apps expect 01=12 when the amount is fixed.",
+    });
+  }
+  if (info.initiation === "dynamic" && info.amount === undefined) {
+    issues.push({
+      level: "warning",
+      code: "dynamic-no-amount",
+      tag: "54",
+      message: "Dynamic code (01=12) has no amount (tag 54).",
     });
   }
   return issues;
 }
 
-function isValidAmount(amount: string): boolean {
-  return /^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$/.test(amount) && Number(amount) > 0;
+/** Whether {@link validate} finds no errors (warnings are allowed). */
+export function isValid(payload: string): boolean {
+  return !validate(payload).some((i) => i.level === "error");
 }
 
-export function formatAmount(amount: number | string): string {
-  if (typeof amount === "number" && (!Number.isFinite(amount) || amount <= 0)) {
-    throw new RangeError("Amount must be a positive number.");
-  }
-  const text = typeof amount === "number" ? String(amount) : amount.trim().replace(/[\s_]/g, "");
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
-  if (!match) throw new RangeError(`Invalid amount "${amount}".`);
-  const whole = match[1].replace(/^0+(?=\d)/, "");
-  const decimals = match[2] ?? "";
-  if (decimals.length > 2) throw new RangeError("Rupiah amounts have at most 2 decimals.");
-  const trimmed = decimals.replace(/0+$/, "");
-  const out = trimmed ? `${whole}.${trimmed}` : whole;
-  if (!isValidAmount(out)) throw new RangeError(`Invalid amount "${amount}".`);
-  return out;
+/** Replace the field with this id in place, or insert it before the first higher tag. */
+function upsert(fields: readonly TlvField[], field: TlvField): TlvField[] {
+  const at = fields.findIndex((f) => f.id === field.id);
+  if (at >= 0) return fields.map((f, i) => (i === at ? field : f));
+  let pos = fields.findIndex((f) => f.id !== "00" && (f.id === "63" || Number(f.id) > Number(field.id)));
+  if (pos < 0) pos = fields.length;
+  return [...fields.slice(0, pos), field, ...fields.slice(pos)];
+}
+
+function remove(fields: readonly TlvField[], ...ids: string[]): TlvField[] {
+  return fields.filter((f) => !ids.includes(f.id));
 }
 
 /**
- * Read an amount the way people type it in Indonesia: "Rp 25.000", "25.000,50", "25000".
- * Dots followed by groups of three digits are thousands separators; a comma is the decimal mark.
+ * Encode fields in the given order, drop any existing tag 63 and append a fresh CRC.
+ *
+ * @example
+ * ```ts
+ * const payload = withCrc(parseTlv(payloadWithoutCrc));
+ * ```
  */
-export function parseRupiah(input: string): string {
-  let text = input.replace(/rp\.?/i, "").replace(/\s/g, "");
-  if (text.includes(",")) {
-    text = text.replace(/\./g, "").replace(",", ".");
-  } else if (/^\d{1,3}(\.\d{3})+$/.test(text)) {
-    text = text.replace(/\./g, "");
-  }
-  return formatAmount(text);
-}
-
-function setField(fields: TlvField[], id: string, value: string | undefined): TlvField[] {
-  const rest = fields.filter((f) => f.id !== id);
-  if (value === undefined) return rest;
-  return [...rest, { id, value }];
-}
-
-function sortFields(fields: TlvField[]): TlvField[] {
-  // 00 first, 63 last, everything else ascending, which is the order EMVCo examples use.
-  return [...fields].sort((a, b) => {
-    if (a.id === "00") return -1;
-    if (b.id === "00") return 1;
-    if (a.id === "63") return 1;
-    if (b.id === "63") return -1;
-    return Number(a.id) - Number(b.id);
-  });
-}
-
-/** Re-encode fields and append a fresh CRC. */
-export function withCrc(fields: TlvField[]): string {
-  const body = encodeTlv(sortFields(fields.filter((f) => f.id !== "63"))) + "6304";
+export function withCrc(fields: readonly TlvField[]): string {
+  const body = `${encodeTlv(remove(fields, "63"))}6304`;
   return body + crc16(body);
 }
 
-function additionalTemplate(fields: TlvField[], opts: DynamicOptions): TlvField[] {
-  const existing = findField(fields, "62")?.children ?? [];
-  let children = existing;
-  const updates: Array<[string, string | undefined]> = [
+function assertUsable(clean: string): void {
+  const errors = validate(clean).filter((i) => i.level === "error");
+  if (errors.length) throw new QrisError(errors);
+}
+
+function feeValue(format: () => string): string {
+  try {
+    return format();
+  } catch (err) {
+    throw new RangeError(`Fee: ${(err as Error).message}`);
+  }
+}
+
+function updateAdditional(fields: TlvField[], opts: DynamicOptions): TlvField[] {
+  const updates: ReadonlyArray<readonly [string, string | undefined]> = [
     ["01", opts.billNumber],
     ["05", opts.referenceLabel],
     ["07", opts.terminalLabel],
   ];
+  if (updates.every(([, v]) => v === undefined)) return fields;
+  let children: TlvField[] = findField(fields, "62")?.children ?? [];
   for (const [id, value] of updates) {
     if (value === undefined) continue;
-    if (Array.from(value).length > 25) throw new RangeError(`Tag 62.${id} allows at most 25 characters.`);
-    children = [...children.filter((c) => c.id !== id), { id, value }];
+    if (value === "") {
+      children = remove(children, id);
+      continue;
+    }
+    if (charLength(value) > 25) {
+      throw new RangeError(`Tag 62.${id} allows at most 25 characters; got ${charLength(value)}.`);
+    }
+    children = upsert(children, { id, value });
   }
-  if (children === existing) return fields;
-  children = [...children].sort((a, b) => Number(a.id) - Number(b.id));
-  return [...fields.filter((f) => f.id !== "62"), { id: "62", value: "", children }];
+  if (!children.length) return remove(fields, "62");
+  if (charLength(encodeTlv(children)) > 99) {
+    throw new RangeError("The additional data (tag 62) would be longer than 99 characters; use a shorter bill number.");
+  }
+  return upsert(fields, { id: "62", value: encodeTlv(children), children });
 }
 
 /**
- * Turn a static QRIS into one that carries a fixed amount (and optionally a fee and bill
- * number). The merchant account data is untouched; tag 01 becomes 12 and the CRC is
- * recomputed.
+ * Turn a static QRIS into one that carries a fixed amount, and optionally a tip or
+ * fee and a bill number.
+ *
+ * Only these fields change: tag 01 becomes `12`, any existing tags 54 to 57 are
+ * replaced, the requested tag 62 sub-fields are set, and the CRC is recomputed. The
+ * merchant account templates are copied unchanged and the order of the other fields
+ * is kept; new fields are inserted in ascending tag order. A dynamic code can be
+ * passed in too, and its amount is replaced.
+ *
+ * @throws {@link QrisError} when the source payload has errors (see {@link validate})
+ * @throws RangeError when the amount, fee or a label is not acceptable
+ *
+ * @example
+ * ```ts
+ * const payload = toDynamic(staticQris, { amount: parseRupiah("Rp 25.000") });
+ * ```
  */
 export function toDynamic(payload: string, opts: DynamicOptions): string {
   const clean = cleanPayload(payload);
-  const errors = validate(clean).filter((i) => i.level === "error" && i.code !== "static-amount");
-  if (errors.length) throw new Error(`Source payload is not valid: ${errors[0].message}`);
-  let fields = parseTlv(clean);
-  fields = setField(fields, "01", "12");
-  fields = setField(fields, "54", formatAmount(opts.amount));
-  for (const id of ["55", "56", "57"]) fields = setField(fields, id, undefined);
-  if (opts.fee?.type === "prompt") fields = setField(fields, "55", "01");
-  if (opts.fee?.type === "fixed") {
-    fields = setField(fields, "55", "02");
-    fields = setField(fields, "56", formatAmount(opts.fee.value));
+  assertUsable(clean);
+  const amount = formatAmount(opts.amount);
+  let fields = remove(parseTlv(clean), "54", "55", "56", "57");
+  fields = upsert(fields, { id: "01", value: "12" });
+  fields = upsert(fields, { id: "54", value: amount });
+  const fee = opts.fee;
+  if (fee?.type === "prompt") {
+    fields = upsert(fields, { id: "55", value: "01" });
+  } else if (fee?.type === "fixed") {
+    fields = upsert(fields, { id: "55", value: "02" });
+    fields = upsert(fields, { id: "56", value: feeValue(() => formatAmount(fee.value)) });
+  } else if (fee?.type === "percent") {
+    fields = upsert(fields, { id: "55", value: "03" });
+    fields = upsert(fields, { id: "57", value: feeValue(() => formatPercent(fee.value)) });
   }
-  if (opts.fee?.type === "percent") {
-    const pct = Number(opts.fee.value);
-    if (!(pct > 0 && pct < 100)) throw new RangeError("Percentage fee must be between 0 and 100.");
-    fields = setField(fields, "55", "03");
-    fields = setField(fields, "57", String(Math.round(pct * 100) / 100));
-  }
-  fields = additionalTemplate(fields, opts);
+  fields = updateAdditional(fields, opts);
   return withCrc(fields);
 }
 
-/** Strip amount and fee and mark the code static again. */
+/**
+ * Remove the amount and any tip or fee (tags 54 to 57), set tag 01 to `11` and
+ * recompute the CRC. `toStatic(toDynamic(code, opts))` gives back `code` when `code`
+ * is a static code with tag 01 and no tag 62 options were used.
+ *
+ * @throws {@link QrisError} when the payload has errors (see {@link validate})
+ */
 export function toStatic(payload: string): string {
-  let fields = parseTlv(cleanPayload(payload));
-  for (const id of ["54", "55", "56", "57"]) fields = setField(fields, id, undefined);
-  fields = setField(fields, "01", "11");
-  return withCrc(fields);
+  const clean = cleanPayload(payload);
+  assertUsable(clean);
+  const fields = remove(parseTlv(clean), "54", "55", "56", "57");
+  return withCrc(upsert(fields, { id: "01", value: "11" }));
 }

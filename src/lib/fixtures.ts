@@ -1,10 +1,10 @@
 import { encodeField } from "./tlv.js";
-import { withCrc } from "./qris.js";
-import { parseTlv } from "./tlv.js";
+import { crc16 } from "./crc.js";
 
 /**
- * A synthetic static QRIS for a made-up merchant. Not a real account: the NMID and PAN
- * are placeholders, so a payment app would reject it. Used by tests and the demo page.
+ * The TLV body (without tag 63) of a synthetic static QRIS for a made-up merchant.
+ * It is not a real account: the reverse domain, PAN and NMID are placeholders, so no
+ * payment app can send money to it. Used by the tests, the README and the demo page.
  */
 export function sampleStaticBody(): string {
   return (
@@ -33,4 +33,10 @@ export function sampleStaticBody(): string {
   );
 }
 
-export const SAMPLE_STATIC = withCrc(parseTlv(sampleStaticBody()));
+/** Append "6304" and the CRC to a TLV body. */
+export function sealBody(body: string): string {
+  return `${body}6304${crc16(`${body}6304`)}`;
+}
+
+/** The sample static QRIS, ready to use. */
+export const SAMPLE_STATIC = sealBody(sampleStaticBody());
