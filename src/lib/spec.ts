@@ -107,7 +107,7 @@ function meaning(id: string, value: string, parent?: string): string | undefined
       case "01":
         return value === "11" ? "static: the payer types the amount" : value === "12" ? "dynamic: the amount is fixed" : undefined;
       case "53":
-        return value === "360" ? "IDR (Indonesian rupiah)" : undefined;
+        return value === "360" ? "IDR, Indonesian rupiah" : undefined;
       case "58":
         return value === "ID" ? "Indonesia" : undefined;
       case "55":

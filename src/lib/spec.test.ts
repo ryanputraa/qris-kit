@@ -30,7 +30,7 @@ describe("explain", () => {
       ["51.03", "Merchant Criteria", "UMI", "Usaha Mikro"],
     ]);
     expect(fields.find((f) => f.id === "01")?.meaning).toMatch(/^dynamic/);
-    expect(fields.find((f) => f.id === "53")?.meaning).toBe("IDR (Indonesian rupiah)");
+    expect(fields.find((f) => f.id === "53")?.meaning).toBe("IDR, Indonesian rupiah");
     expect(fields.find((f) => f.id === "55")?.meaning).toBe("fixed convenience fee in tag 56");
     expect(fields.find((f) => f.id === "62")?.children?.[0]).toMatchObject({ path: "62.07", name: "Terminal Label", length: 7 });
   });
