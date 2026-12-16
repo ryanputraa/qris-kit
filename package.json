@@ -26,7 +26,7 @@
     "umkm"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=18.11"
   },
   "sideEffects": false,
   "main": "./dist/lib/index.js",
