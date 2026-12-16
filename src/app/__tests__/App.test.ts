@@ -37,14 +37,14 @@ describe("App", () => {
     const wrapper = mount(App);
     await wrapper.find("button.link").trigger("click");
     await settle();
-    await wrapper.findAll(".tabs button")[1].trigger("click");
+    await wrapper.findAll(".tabs button")[1]?.trigger("click");
     await settle();
     const tickets = wrapper.findAll(".grid .ticket");
     expect(tickets).toHaveLength(2);
-    expect(tickets[0].text()).toContain("Kopi susu");
+    expect(tickets[0]?.text()).toContain("Kopi susu");
 
     await wrapper.find("details textarea").setValue("Nasi goreng, 25.000\nTeh manis; 5.000");
-    await wrapper.findAll("details button")[0].trigger("click");
+    await wrapper.findAll("details button")[0]?.trigger("click");
     await settle();
     expect(wrapper.findAll(".grid .ticket")).toHaveLength(4);
     expect(JSON.parse(localStorage.getItem("qris-kit:items") ?? "[]")).toHaveLength(4);

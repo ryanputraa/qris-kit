@@ -46,7 +46,7 @@ function importBulk() {
     .filter(Boolean)
     .map((line) => {
       const match = /^(.*?)[,;\t]\s*([^,;\t]+)$/.exec(line);
-      return match ? { name: match[1].trim(), price: match[2].trim() } : { name: line, price: "" };
+      return match ? { name: (match[1] ?? "").trim(), price: (match[2] ?? "").trim() } : { name: line, price: "" };
     });
   items.value = [...items.value.filter((i) => i.name || i.price), ...parsed];
   bulk.value = "";
