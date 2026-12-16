@@ -2,11 +2,21 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Cek dan ubah QRIS: tambahkan nominal ke QRIS statis dan cetak label harga. Semua diproses di browser." />
-    <title>QRIS Kit</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>QRIS Kit: cek QRIS, tambah nominal, cetak label harga</title>
+    <meta
+      name="description"
+      content="Cek keaslian QRIS, buat QR dengan nominal dari QRIS statis, dan cetak label harga. Semua diproses di browser; tidak ada data yang dikirim ke server."
+    />
+    <meta name="theme-color" content="#0f766e" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)" />
+    <meta property="og:title" content="QRIS Kit" />
+    <meta property="og:description" content="Cek QRIS, tambahkan nominal ke QRIS statis, dan cetak label harga. Gratis, tanpa server." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
+    <noscript>QRIS Kit butuh JavaScript. / QRIS Kit needs JavaScript.</noscript>
     <div id="app"></div>
     <script type="module" src="/src/app/main.ts"></script>
   </body>

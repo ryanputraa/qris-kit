@@ -1,41 +1,86 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Issue, IssueCode } from "../../lib/index.js";
+import { SAMPLE_STATIC } from "../../lib/fixtures.js";
 import App from "../App.vue";
+import { amountErrorText, issueText } from "../i18n";
+import { splitLine } from "../items";
 
 async function settle() {
   for (let i = 0; i < 5; i++) await flushPromises();
 }
 
-describe("App", () => {
-  it("walks from a pasted QRIS to a QR with an amount", async () => {
-    const wrapper = mount(App);
-    expect(wrapper.text()).not.toContain("Hasil pemeriksaan");
+beforeEach(() => localStorage.clear());
 
-    await wrapper.find("button.link").trigger("click");
+describe("App", () => {
+  it("shows an introduction until a QRIS is entered", () => {
+    const wrapper = mount(App);
+    expect(wrapper.text()).toContain("Untuk apa?");
+    expect(wrapper.text()).not.toContain("Hasil pemeriksaan");
+    expect(wrapper.text()).toContain("Tidak ada data yang dikirim ke server");
+  });
+
+  it("walks from the sample QRIS to a QR with an amount", async () => {
+    const wrapper = mount(App);
+    await wrapper.find("[data-test=sample]").trigger("click");
     await settle();
     expect(wrapper.text()).toContain("TOKO KOPI CONTOH");
     expect(wrapper.text()).toContain("Usaha Mikro");
-    expect(wrapper.text()).toContain("Tidak ada masalah ditemukan");
+    expect(wrapper.find(".status").text()).toContain("QRIS valid");
+    expect(wrapper.text()).toContain("data karangan");
+    expect(wrapper.find(".placeholder").exists()).toBe(true);
 
-    await wrapper.find("input[placeholder='Rp 25.000']").setValue("Rp 25.000");
+    await wrapper.find("[data-test=amount]").setValue("Rp 25.000");
     await settle();
-    expect(wrapper.find(".ticket .qr svg").exists()).toBe(true);
-    expect(wrapper.find(".ticket .price").text().replace(/\s/g, " ")).toMatch(/Rp\s?25\.000/);
+    expect(wrapper.find(".ticket.big .qr svg").exists()).toBe(true);
+    expect(wrapper.find(".ticket.big .price").text().replace(/\s/g, " ")).toMatch(/Rp\s?25\.000/);
+    expect(wrapper.find(".payload code").text()).toContain("540525000");
+  });
+
+  it("explains a bad amount in Indonesian", async () => {
+    const wrapper = mount(App);
+    await wrapper.find("[data-test=sample]").trigger("click");
+    await settle();
+    await wrapper.find("[data-test=amount]").setValue("25,000");
+    await settle();
+    expect(wrapper.find('[role="alert"]').text()).toContain("titik untuk ribuan");
+    expect(wrapper.find(".ticket.big").exists()).toBe(false);
   });
 
   it("explains a broken payload instead of offering a QR", async () => {
     const wrapper = mount(App);
     await wrapper.find("textarea").setValue("000201010211");
     await settle();
+    expect(wrapper.find(".status").text()).toContain("bermasalah");
+    expect(wrapper.text()).toContain("Field 52 (kategori usaha (MCC)) tidak ada.");
     expect(wrapper.text()).toContain("Missing tag 52");
     expect(wrapper.find(".tabs").exists()).toBe(false);
   });
 
-  it("builds a printable sheet with one QR per product", async () => {
-    localStorage.clear();
+  it("lists every field in the technical details", async () => {
     const wrapper = mount(App);
-    await wrapper.find("button.link").trigger("click");
+    await wrapper.find("[data-test=sample]").trigger("click");
+    await settle();
+    const rows = wrapper.findAll(".fields tbody tr");
+    expect(rows.length).toBe(20);
+    expect(wrapper.find(".fields").text()).toContain("Merchant Criteria");
+  });
+
+  it("remembers the last QRIS on this device and forgets it on request", async () => {
+    localStorage.setItem("qris-kit:payload", SAMPLE_STATIC);
+    const wrapper = mount(App);
+    expect(wrapper.text()).toContain("TOKO KOPI CONTOH");
+    const clear = wrapper.findAll("button.link").find((b) => b.text() === "Hapus");
+    await clear?.trigger("click");
+    await settle();
+    expect(localStorage.getItem("qris-kit:payload")).toBeNull();
+    expect(wrapper.text()).toContain("Untuk apa?");
+  });
+
+  it("builds a printable sheet with one QR per product", async () => {
+    const wrapper = mount(App);
+    await wrapper.find("[data-test=sample]").trigger("click");
     await settle();
     await wrapper.findAll(".tabs button")[1]?.trigger("click");
     await settle();
@@ -43,11 +88,59 @@ describe("App", () => {
     expect(tickets).toHaveLength(2);
     expect(tickets[0]?.text()).toContain("Kopi susu");
 
-    await wrapper.find("details textarea").setValue("Nasi goreng, 25.000\nTeh manis; 5.000");
-    await wrapper.findAll("details button")[0]?.trigger("click");
+    await wrapper.find("details.more textarea").setValue("Nasi goreng, 25.000\nTeh manis; 5.000\nSalah, 25,000\nTanpa harga");
+    await wrapper.find("details.more button").trigger("click");
     await settle();
     expect(wrapper.findAll(".grid .ticket")).toHaveLength(4);
-    expect(JSON.parse(localStorage.getItem("qris-kit:items") ?? "[]")).toHaveLength(4);
+    expect(wrapper.text()).toContain("Tanpa harga: harga belum diisi.");
+    expect(wrapper.text()).toContain("Salah: Tulis 25.000");
+    expect(JSON.parse(localStorage.getItem("qris-kit:items") ?? "[]")).toHaveLength(6);
   });
 });
 
+describe("issueText", () => {
+  const all: IssueCode[] = [
+    "malformed", "order", "missing", "duplicate", "empty", "format", "length", "template", "no-account",
+    "not-qris", "nmid", "initiation", "currency", "country", "amount", "static-amount",
+    "dynamic-no-amount", "fee", "crc", "crc-case",
+  ];
+
+  it.each(all)("has Indonesian text for %s", (code) => {
+    const issue: Issue = { level: "error", code, message: "x", tag: "59" };
+    expect(issueText(issue)).toMatch(/\S/);
+    expect(issueText(issue)).not.toBe("x");
+  });
+
+  it("names fields and sub-fields", () => {
+    expect(issueText({ level: "error", code: "missing", message: "", tag: "64.00" })).toBe("Sub-field 64.00 tidak ada.");
+    expect(issueText({ level: "error", code: "order", message: "", tag: "63" })).toContain("paling akhir");
+    expect(issueText({ level: "warning", code: "amount", message: "", tag: "54" })).toContain("tidak lazim");
+    expect(issueText({ level: "error", code: "empty", message: "", tag: "99" })).toBe("Field 99 kosong.");
+  });
+
+  it.each([
+    ["is longer than 13 characters", "terlalu besar"],
+    ["has more than 2 decimals", "2 angka"],
+    ["Amount must be greater than zero.", "lebih dari nol"],
+    ["must be more than 0 and less than 100", "kurang dari 100"],
+    ["Cannot read", "tidak terbaca"],
+  ])("amountErrorText(%s)", (message, expected) => {
+    expect(amountErrorText(message)).toContain(expected);
+  });
+});
+
+describe("splitLine", () => {
+  it.each([
+    ["Nasi goreng, 25.000", "Nasi goreng", "25.000"],
+    ["Nasi goreng, 25.000,50", "Nasi goreng", "25.000,50"],
+    ["Teh manis; 5.000", "Teh manis", "5.000"],
+    ["Kerupuk\t2rb", "Kerupuk", "2rb"],
+    ["Es teh - 8rb", "Es teh", "8rb"],
+    ["Ayam bakar Rp 32.000,-", "Ayam bakar", "Rp 32.000,-"],
+    ["Kopi 2 gelas 20000", "Kopi 2 gelas", "20000"],
+    ["7up", "7up", ""],
+    ["Tanpa harga", "Tanpa harga", ""],
+  ])("%j", (line, name, price) => {
+    expect(splitLine(line)).toEqual({ name, price });
+  });
+});
