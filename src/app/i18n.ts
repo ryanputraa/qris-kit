@@ -65,7 +65,9 @@ export function issueText(issue: Issue): string {
     case "dynamic-no-amount":
       return "QR dinamis (01=12) tetapi tidak berisi nominal.";
     case "fee":
-      return "Data tip/biaya tambahan (field 55 sampai 57) tidak konsisten.";
+      return issue.level === "error"
+        ? "Data tip/biaya tambahan (field 55 sampai 57) tidak konsisten."
+        : "Pembeli membayar tip atau biaya tambahan di atas nominal (field 55 sampai 57).";
     case "crc":
       return "Checksum (CRC) tidak cocok: kode ini berubah atau salah ketik. Jangan dicetak.";
     case "crc-case":
@@ -74,6 +76,10 @@ export function issueText(issue: Issue): string {
       return issue.level === "error"
         ? `${capital(f)} berisi karakter tersembunyi atau karakter kontrol. Teks yang tampil bisa berbeda dari isinya. Jangan dipakai.`
         : `${capital(f)} berisi huruf atau tanda di luar ASCII biasa (misalnya huruf mirip dari abjad lain). Aplikasi pembayaran bisa membacanya berbeda.`;
+    case "multiple-qris":
+      return "Ada lebih dari satu data QRIS nasional (ID.CO.QRIS.WWW). Aplikasi pembayaran bisa memakai NMID yang berbeda dari yang tampil di sini. Jangan dipakai.";
+    case "alternate-name":
+      return "Ada nama merchant kedua (field 64). Sebagian aplikasi pembayaran menampilkan nama itu, bukan nama di field 59.";
     case "cleaned":
       return "Ada baris baru atau karakter tak terlihat di tengah kode, dan sudah dibuang sebelum dicek. Wajar untuk teks yang disalin dari chat; tidak wajar untuk kode dari gambar QR.";
   }

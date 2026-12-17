@@ -69,9 +69,12 @@ const fee = fc.option(
   { nil: undefined },
 );
 
-/** Issues other than the non-ASCII warnings a generated name or city may cause. */
+/** Issues other than the warnings a generated name, city or fee may cause. */
 const unexpected = (payload: string) =>
-  validate(payload).filter((i) => !(i.level === "warning" && i.code === "characters" && (i.tag === "59" || i.tag === "60")));
+  validate(payload).filter(
+    (i) =>
+      !(i.level === "warning" && ((i.code === "characters" && (i.tag === "59" || i.tag === "60")) || i.code === "fee")),
+  );
 
 describe("properties", () => {
   it("a generated static QRIS is valid and decodes to what was put in", () => {

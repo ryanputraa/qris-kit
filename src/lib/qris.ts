@@ -92,7 +92,9 @@ export type IssueCode =
   | "crc"
   | "crc-case"
   | "characters"
-  | "cleaned";
+  | "cleaned"
+  | "multiple-qris"
+  | "alternate-name";
 
 /** One problem found by {@link validate}. */
 export interface Issue {
@@ -513,7 +515,16 @@ export function validate(payload: string): Issue[] {
   if (info.countryCode && /^[A-Z]{2}$/.test(info.countryCode) && info.countryCode !== "ID") {
     issues.push({ level: "warning", code: "country", tag: "58", message: `Country ${info.countryCode} is not ID (Indonesia).` });
   }
-  const national = info.accounts.find((a) => a.globalId === QRIS_GLOBAL_ID);
+  const nationals = info.accounts.filter((a) => a.globalId === QRIS_GLOBAL_ID);
+  const national = nationals[0];
+  for (const extra of nationals.slice(1)) {
+    issues.push({
+      level: "error",
+      code: "multiple-qris",
+      tag: extra.tag,
+      message: `Tags ${national?.tag} and ${extra.tag} are both national QRIS templates (ID.CO.QRIS.WWW); a payment app may use either NMID.`,
+    });
+  }
   if (!national) {
     issues.push({
       level: "warning",
@@ -526,6 +537,27 @@ export function validate(payload: string): Issue[] {
       code: "nmid",
       tag: `${national.tag}.02`,
       message: "The national QRIS template has no NMID (sub-field 02).",
+    });
+  }
+  const altName = info.alternateLanguage?.merchantName;
+  if (altName !== undefined && altName !== info.merchantName) {
+    issues.push({
+      level: "warning",
+      code: "alternate-name",
+      tag: "64.01",
+      message: `The merchant name in another language is "${altName}"; some payment apps show it instead of tag 59.`,
+    });
+  }
+  if (info.fee && !issues.some((i) => i.code === "fee")) {
+    const fee = info.fee;
+    issues.push({
+      level: "warning",
+      code: "fee",
+      tag: "55",
+      message:
+        fee.type === "prompt"
+          ? "The payer's app will ask for a tip on top of the amount."
+          : `The payer is charged a convenience fee of ${fee.type === "fixed" ? fee.value : `${fee.value}%`} on top of the amount.`,
     });
   }
   if (info.initiation === "static" && info.amount !== undefined) {

@@ -123,6 +123,7 @@ describe("issueText", () => {
     "malformed", "order", "missing", "duplicate", "empty", "format", "length", "template", "no-account",
     "not-qris", "nmid", "initiation", "currency", "country", "amount", "static-amount",
     "dynamic-no-amount", "fee", "crc", "crc-case", "characters", "cleaned",
+    "multiple-qris", "alternate-name",
   ];
 
   it.each(all)("has Indonesian text for %s", (code) => {

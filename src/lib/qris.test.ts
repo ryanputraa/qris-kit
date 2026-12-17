@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { crc16 } from "./crc.js";
 import { SAMPLE_STATIC, sampleStaticBody, sealBody } from "./fixtures.js";
-import { decode, isValid, QrisError, toDynamic, toStatic, validate, withCrc } from "./qris.js";
+import { decode, isValid, QrisError, toDynamic, toStatic, validate, withCrc, type Fee } from "./qris.js";
 import { encodeField, parseTlv } from "./tlv.js";
 import { sampleWith } from "./test-helpers.js";
 
@@ -53,7 +53,7 @@ describe("decode", () => {
     const info = decode(payload);
     expect(info.alternateLanguage).toEqual({ language: "ZH", merchantName: "咖啡店", merchantCity: "雅加达" });
     expect(info.additional).toEqual({ terminalLabel: "KASIR01", tag99: "X" });
-    expect(validate(payload)).toEqual([]);
+    expect(validate(payload)).toEqual([expect.objectContaining({ level: "warning", code: "alternate-name", tag: "64.01" })]);
   });
 
   it("does not label a business size that only matches an inherited object property", () => {
@@ -276,6 +276,37 @@ describe("validate", () => {
     expect(withAmount("025000")).toContainEqual(expect.objectContaining({ code: "amount", level: "warning" }));
   });
 
+  // Regression: a tip or fee was not mentioned, so someone checking a code with an
+  // amount was not told that the payer is charged more than that amount.
+  it("warns that a tip or fee is charged on top of the amount", () => {
+    const fee = (fee: Fee) => validate(toDynamic(SAMPLE_STATIC, { amount: 25000, fee }));
+    expect(fee({ type: "fixed", value: "5000" })).toEqual([
+      expect.objectContaining({ level: "warning", code: "fee", tag: "55", message: expect.stringContaining("fee of 5000") }),
+    ]);
+    expect(fee({ type: "percent", value: "10" })).toEqual([
+      expect.objectContaining({ level: "warning", code: "fee", message: expect.stringContaining("10%") }),
+    ]);
+    expect(fee({ type: "prompt" })).toEqual([expect.objectContaining({ level: "warning", code: "fee", message: expect.stringContaining("tip") })]);
+  });
+
+  // Regression: with two national templates, decode showed the first NMID while a
+  // payment app may use the other, and the code was reported as sound.
+  it("rejects a second national QRIS template", () => {
+    const second = encodeField("50", encodeField("00", "ID.CO.QRIS.WWW") + encodeField("02", "ID9999999999999") + encodeField("03", "UMI"));
+    const payload = sampleWith((b) => b.replace("51440014", `${second}51440014`));
+    expect(validate(payload)).toContainEqual(expect.objectContaining({ level: "error", code: "multiple-qris", tag: "51" }));
+    expect(() => toDynamic(payload, { amount: 1 })).toThrow(QrisError);
+  });
+
+  // Regression: a different merchant name in tag 64, which some apps display, passed silently.
+  it("warns when the alternate-language name differs from tag 59", () => {
+    const lang = (name: string) => sampleWith((b) => b + encodeField("64", encodeField("00", "ID") + encodeField("01", name)));
+    expect(validate(lang("TOKO KOPI CONTOH"))).toEqual([]);
+    expect(validate(lang("TOKO LAIN"))).toEqual([
+      expect.objectContaining({ level: "warning", code: "alternate-name", message: expect.stringContaining('"TOKO LAIN"') }),
+    ]);
+  });
+
   it("warns about a static code with an amount and a dynamic code without one", () => {
     expect(codes(sampleWith((b) => b.replace("5303360", "53033605403100")))).toEqual(["static-amount"]);
     expect(codes(sampleWith((b) => b.replace("010211", "010212")))).toEqual(["dynamic-no-amount"]);
@@ -286,7 +317,7 @@ describe("validate", () => {
   it("checks that tags 55, 56 and 57 agree", () => {
     const fee = (fields: string) =>
       validate(sampleWith((b) => b.replace("010211", "010212").replace("5303360", `53033605403100${fields}`)))
-        .filter((i) => i.code === "fee")
+        .filter((i) => i.code === "fee" && i.level === "error")
         .map((i) => i.tag);
     expect(fee("550202")).toEqual(["56"]);
     expect(fee("550203")).toEqual(["57"]);
