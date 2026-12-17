@@ -50,6 +50,22 @@ export async function readQrFromFile(file: Blob): Promise<string | null> {
   return null;
 }
 
+/**
+ * Show control, invisible and bidi characters as `[U+202E]`, so a crafted value cannot
+ * display as something other than what it holds.
+ */
+export function visible(text: string): string {
+  return text.replace(
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,
+    (c) => `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}
+
+/** "Rp 25.000" for a plain amount (digits, up to 2 decimals); anything else as written. */
+export function shownAmount(amount: string): string {
+  return /^\d+(?:\.\d{1,2})?$/.test(amount) ? rupiah(amount) : visible(amount);
+}
+
 /** "Rp 25.000" in Indonesian notation. */
 export function rupiah(amount: string | number): string {
   return new Intl.NumberFormat("id-ID", {

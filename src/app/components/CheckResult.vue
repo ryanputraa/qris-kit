@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { explain, type ExplainedField, type Issue, type QrisInfo } from "../../lib/index.js";
 import { issueText } from "../i18n";
-import { rupiah } from "../qr";
+import { shownAmount, visible } from "../qr";
 
 const props = defineProps<{ payload: string; info: QrisInfo | null; issues: Issue[] }>();
 
@@ -40,6 +40,12 @@ const kind = computed(() => {
   }
 });
 const issuers = computed(() => props.info?.accounts.filter((a) => a.globalId !== "ID.CO.QRIS.WWW") ?? []);
+const fee = computed(() => {
+  const f = props.info?.fee;
+  if (!f) return "";
+  if (f.type === "prompt") return "Pembeli diminta mengisi tip";
+  return f.type === "fixed" ? `+ ${shownAmount(f.value)}` : `+ ${visible(f.value).replace(".", ",")}%`;
+});
 </script>
 
 <template>
@@ -59,22 +65,26 @@ const issuers = computed(() => props.info?.accounts.filter((a) => a.globalId !==
     <ul v-if="issues.length" class="issues">
       <li v-for="(issue, i) in issues" :key="i" :class="issue.level">
         <span>{{ issueText(issue) }}</span>
-        <small>{{ issue.message }}</small>
+        <small>{{ visible(issue.message) }}</small>
       </li>
     </ul>
 
     <dl v-if="info" class="facts">
       <div class="wide">
         <dt>Nama merchant</dt>
-        <dd class="name">{{ info.merchantName ?? "-" }}</dd>
+        <dd class="name">{{ visible(info.merchantName ?? "-") }}</dd>
+      </div>
+      <div v-if="info.alternateLanguage?.merchantName" class="wide">
+        <dt>Nama di bahasa lain (field 64)</dt>
+        <dd>{{ visible(info.alternateLanguage.merchantName) }}</dd>
       </div>
       <div>
         <dt>Kota</dt>
-        <dd>{{ [info.merchantCity, info.postalCode].filter(Boolean).join(" ") || "-" }}</dd>
+        <dd>{{ visible([info.merchantCity, info.postalCode].filter(Boolean).join(" ") || "-") }}</dd>
       </div>
       <div>
         <dt>NMID</dt>
-        <dd class="mono">{{ info.nmid ?? "-" }}</dd>
+        <dd class="mono">{{ visible(info.nmid ?? "-") }}</dd>
       </div>
       <div>
         <dt>Jenis QR</dt>
@@ -82,23 +92,27 @@ const issuers = computed(() => props.info?.accounts.filter((a) => a.globalId !==
       </div>
       <div>
         <dt>Skala usaha</dt>
-        <dd>{{ info.criteriaLabel ?? info.criteria ?? "-" }}</dd>
+        <dd>{{ visible(info.criteriaLabel ?? info.criteria ?? "-") }}</dd>
       </div>
       <div v-if="info.amount">
         <dt>Nominal</dt>
-        <dd>{{ rupiah(info.amount) }}</dd>
+        <dd>{{ shownAmount(info.amount) }}</dd>
+      </div>
+      <div v-if="fee">
+        <dt>Tip / biaya tambahan</dt>
+        <dd data-test="fee">{{ fee }}</dd>
       </div>
       <div>
         <dt>Checksum (CRC)</dt>
         <dd :class="info.crc.valid ? 'good' : 'bad'">
           {{ info.crc.valid ? "Cocok" : "Tidak cocok" }}
-          <span class="mono muted">{{ info.crc.value }}</span>
+          <span class="mono muted">{{ visible(info.crc.value ?? "") }}</span>
         </dd>
       </div>
       <div class="wide">
         <dt>Penyedia (PJSP)</dt>
         <dd>
-          <span v-for="a in issuers" :key="a.tag" class="chip mono">{{ a.globalId ?? `tag ${a.tag}` }}</span>
+          <span v-for="a in issuers" :key="a.tag" class="chip mono">{{ visible(a.globalId ?? `tag ${a.tag}`) }}</span>
           <span v-if="!issuers.length">-</span>
         </dd>
       </div>
@@ -121,7 +135,7 @@ const issuers = computed(() => props.info?.accounts.filter((a) => a.globalId !==
               <td class="mono" :style="{ paddingLeft: `${0.5 + row.depth}rem` }">{{ row.path }}</td>
               <td>{{ row.name }}</td>
               <td class="mono value">
-                <template v-if="!row.children">{{ row.value }}</template>
+                <template v-if="!row.children">{{ visible(row.value) }}</template>
                 <small v-if="row.meaning">{{ row.meaning }}</small>
               </td>
             </tr>

@@ -3,6 +3,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Issue, IssueCode } from "../../lib/index.js";
 import { SAMPLE_STATIC } from "../../lib/fixtures.js";
+import { toDynamic } from "../../lib/index.js";
+import { encodeField, sampleWith } from "../../lib/test-helpers.js";
 import App from "../App.vue";
 import { amountErrorText, issueText } from "../i18n";
 import { splitLine } from "../items";
@@ -76,6 +78,39 @@ describe("App", () => {
     expect(wrapper.text()).toContain("Field 52 (kategori usaha (MCC)) tidak ada.");
     expect(wrapper.text()).toContain("Missing tag 52");
     expect(wrapper.find(".tabs").exists()).toBe(false);
+  });
+
+  // Regression: a bidi override in the name made it display reversed, and a fee or an
+  // unusual amount was not shown as the payer would be charged.
+  it("shows hidden characters, the fee and unusual amounts as they are", async () => {
+    const mountWith = async (payload: string) => {
+      localStorage.setItem("qris-kit:payload", payload);
+      const wrapper = mount(App);
+      await settle();
+      return wrapper;
+    };
+    const crafted = await mountWith(
+      sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", encodeField("59", "TOKO A\u202Eoknab"))),
+    );
+    expect(crafted.find(".facts .name").text()).toBe("TOKO A[U+202E]oknab");
+    expect(crafted.html()).not.toContain("\u202E");
+    expect(crafted.find(".status").text()).toContain("bermasalah");
+    expect(crafted.text()).toContain("karakter tersembunyi");
+
+    const withFee = await mountWith(toDynamic(SAMPLE_STATIC, { amount: 25000, fee: { type: "fixed", value: "5000" } }));
+    expect(withFee.find("[data-test=fee]").text().replace(/\s/g, " ")).toMatch(/\+ Rp\s?5\.000/);
+    expect(withFee.text()).toContain("biaya tambahan di atas nominal");
+
+    const odd = await mountWith(
+      sampleWith((b) => b.replace("010211", "010212").replace("5303360", `5303360${encodeField("54", "100.000")}`)),
+    );
+    expect(odd.find(".facts").text()).toContain("100.000");
+    expect(odd.find(".facts").text()).not.toMatch(/Rp\s?100\b/);
+
+    const alternate = await mountWith(
+      sampleWith((b) => b + encodeField("64", encodeField("00", "ID") + encodeField("01", "TOKO LAIN"))),
+    );
+    expect(alternate.find(".facts").text()).toContain("TOKO LAIN");
   });
 
   it("lists every field in the technical details", async () => {
