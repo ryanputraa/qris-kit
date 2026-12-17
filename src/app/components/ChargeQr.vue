@@ -42,8 +42,9 @@ const result = computed(() => {
 const feeLabel = computed(() => {
   const r = result.value;
   if (!r.payload) return "";
-  if (feeType.value === "fixed" && feeText.value) return `+ biaya ${rupiah(parseRupiah(feeText.value))}`;
-  if (feeType.value === "percent" && feeText.value) return `+ biaya ${feeText.value.replace(".", ",")}%`;
+  const text = feeText.value.trim();
+  if (feeType.value === "fixed" && text) return `+ biaya ${rupiah(parseRupiah(text))}`;
+  if (feeType.value === "percent" && text) return `+ biaya ${formatPercent(text).replace(".", ",")}%`;
   if (feeType.value === "prompt") return "+ tip sesuai pembeli";
   return "";
 });

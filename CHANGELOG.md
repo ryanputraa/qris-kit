@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - `decode`, `explain` and `fieldName` no longer return built-in object properties for
   values such as `toString` or `constructor` (a business size of `toString` used to
   give a function as `criteriaLabel`).
+- Web app: a fee field holding only spaces no longer breaks the QR with an amount,
+  and a percentage fee is labelled as it is written into the code (`0,7%`, not `0,70%`).
 
 ## [0.1.0] - 2026-12-16
 

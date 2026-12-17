@@ -48,6 +48,25 @@ describe("App", () => {
     expect(wrapper.find(".ticket.big").exists()).toBe(false);
   });
 
+  it("ignores a fee field that holds only spaces", async () => {
+    const wrapper = mount(App);
+    await wrapper.find("[data-test=sample]").trigger("click");
+    await settle();
+    await wrapper.find("[data-test=amount]").setValue("25000");
+    await wrapper.find("details.more select").setValue("fixed");
+    await settle();
+    await wrapper.find("details.more input[inputmode=decimal]").setValue("  ");
+    await settle();
+    expect(wrapper.find(".ticket.big .qr svg").exists()).toBe(true);
+    expect(wrapper.find(".ticket.big .fee").exists()).toBe(false);
+
+    await wrapper.find("details.more select").setValue("percent");
+    await wrapper.find("details.more input[inputmode=decimal]").setValue("0.70");
+    await settle();
+    expect(wrapper.find(".ticket.big .fee").text()).toBe("+ biaya 0,7%");
+    expect(wrapper.find(".payload code").text()).toContain("57030.7");
+  });
+
   it("explains a broken payload instead of offering a QR", async () => {
     const wrapper = mount(App);
     await wrapper.find("textarea").setValue("000201010211");
