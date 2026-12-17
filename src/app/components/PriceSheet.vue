@@ -5,6 +5,9 @@ import { amountErrorText } from "../i18n";
 import { splitLine, type Item } from "../items";
 import { rupiah, toSvg } from "../qr";
 
+/** Inline handlers such as onclick="..." are blocked by the page's Content Security Policy. */
+const print = (): void => window.print();
+
 const props = defineProps<{ payload: string; merchant: string }>();
 
 interface Card {
@@ -130,7 +133,7 @@ watch(columns, (n) => localStorage.setItem(COLUMNS_KEY, String(n)));
             <option :value="4">4 (kecil)</option>
           </select>
         </label>
-        <button type="button" class="primary" :disabled="!cards.length" onclick="window.print()">
+        <button type="button" class="primary" :disabled="!cards.length" @click="print">
           Cetak {{ cards.length }} label
         </button>
       </div>

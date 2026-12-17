@@ -4,6 +4,9 @@ import { formatPercent, parseRupiah, toDynamic, type Fee } from "../../lib/index
 import { amountErrorText } from "../i18n";
 import { canShareFiles, download, fileName, rupiah, ticketPng, toSvg } from "../qr";
 
+/** Inline handlers such as onclick="..." are blocked by the page's Content Security Policy. */
+const print = (): void => window.print();
+
 const props = defineProps<{ payload: string; merchant: string; currentAmount?: string | undefined }>();
 
 const QUICK = ["10.000", "20.000", "25.000", "50.000", "100.000"];
@@ -159,7 +162,7 @@ async function copy(): Promise<void> {
       <button v-if="shareable" type="button" class="primary" @click="share">Bagikan</button>
       <button type="button" :class="{ primary: !shareable }" @click="savePng">Unduh gambar</button>
       <button type="button" @click="copy">Salin teks</button>
-      <button type="button" onclick="window.print()">Cetak</button>
+      <button type="button" @click="print">Cetak</button>
     </div>
     <p v-if="notice" class="note good no-print" role="status">{{ notice }}</p>
     <details v-if="result.payload" class="payload no-print">
