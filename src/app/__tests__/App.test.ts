@@ -201,6 +201,14 @@ describe("splitLine", () => {
   ])("%j", (line, name, price) => {
     expect(splitLine(line)).toEqual({ name, price });
   });
+  // Regression: a long pasted line without a separator took seconds (quadratic regex).
+  it("handles a very long line quickly", () => {
+    const line = `${"1".repeat(100_000)}x`;
+    const start = Date.now();
+    expect(splitLine(line)).toEqual({ name: line, price: "" });
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(splitLine(`${"N".repeat(150)} 25.000`)).toEqual({ name: "N".repeat(150), price: "25.000" });
+  });
 });
 
 describe("fileName", () => {
