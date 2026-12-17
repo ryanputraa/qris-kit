@@ -36,7 +36,7 @@ only confirms. QRIS Kit produces the second from the first.
 
 | | |
 | --- | --- |
-| **Check** | Structure, mandatory tags and their formats, tag order, duplicates, nested templates, tip and fee consistency, field length limits, and the CRC-16 checksum, so a mistyped or tampered code is caught before it is printed. |
+| **Check** | Structure, mandatory tags and their formats, tag order, duplicates, nested templates, tip and fee consistency, field length limits, and the CRC-16 checksum, so a mistyped or tampered code is caught before it is printed. Crafted codes are flagged too: hidden or bidi characters, a second NMID, a different alternate-language name, and any tip or fee charged on top of the amount. |
 | **Explain** | Every field and sub-field with its EMVCo name, and plain meanings for codes (`01=11` is static, `53=360` is rupiah, `UMI` is Usaha Mikro). |
 | **Decode** | Merchant name, city, postal code, NMID, business size, every payment provider account, additional data (bill number, terminal) and the alternate-language template. |
 | **Add an amount** | Static (`01=11`) to dynamic (`01=12`) with tag `54`, an optional tip prompt, fixed or percentage fee (tags `55` to `57`) and bill number, then a fresh CRC. Merchant account data is copied unchanged and the field order is kept. |
@@ -205,7 +205,8 @@ for example `qris-kit amount "$QRIS" 25rb | qrencode -t ansiutf8`.
 CONTOH` is tag 59 (merchant name), 16 characters. Tags 26 to 51 are templates whose
 value is itself TLV; the one with `ID.CO.QRIS.WWW` in sub-tag 00 carries the NMID in
 sub-tag 02. Lengths count characters, not bytes, so a name like `KOPI SÉDAP` has
-length 10.
+length 10. EMVCo allows only plain ASCII outside tag 64, and payment apps may count
+other characters differently, so `validate` warns about them (code `characters`).
 
 **Checksum.** Tag 63 is always last and holds a CRC-16/CCITT-FALSE (polynomial
 `0x1021`, initial value `0xFFFF`) over the UTF-8 bytes of everything before it,
@@ -244,6 +245,13 @@ the EMVCo format that QRIS uses, but acceptance of a dynamic code made from a st
 is up to each payer app and payment provider. Test once with the apps your customers
 use.
 
+**What does it flag in a crafted code?** Invisible, control and bidi characters
+(errors: the text would display differently from what it holds), other non-ASCII
+characters such as look-alike letters (warnings), a second national QRIS template with
+another NMID (error), a merchant name in tag 64 that differs from tag 59, and any tip
+or fee on top of the amount (warnings). The CLI and the web app show hidden characters
+as `\u{202E}` and `[U+202E]`. See [SECURITY.md](SECURITY.md).
+
 **Can it check that a QRIS really belongs to a shop?** No. It checks that the code is
 well formed and unaltered since it was generated, and shows the merchant name and
 NMID so you can compare them with your own records. A fraudster can generate a
@@ -267,6 +275,10 @@ npm run typecheck    # strict TypeScript across library, CLI, app and tests
 npm run build        # library to dist/lib and dist/cli, web app to dist/web
 npm run build:pages  # web app with the /qris-kit/ base path for GitHub Pages
 ```
+
+Built pages carry a Content Security Policy meta tag (see `src/app/csp.ts`); the dev
+server runs without it. Keep templates free of inline event handlers and `style`
+attributes, which the policy blocks.
 
 The web app deploys from `main` through `.github/workflows/pages.yml`. To turn it on,
 set **Settings → Pages → Source** to **GitHub Actions** in the repository.

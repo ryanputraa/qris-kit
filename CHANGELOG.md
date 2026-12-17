@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `validate` reports invisible, control and format characters (bidi overrides such as
+  U+202E, zero-width characters, terminal escapes) in any field or sub-field as an
+  error with the new code `characters`, so `toDynamic` refuses such a code. Other
+  non-ASCII characters outside tag 64 (look-alike letters, odd spaces) are a
+  `characters` warning, because payment apps may read them and the field lengths
+  differently. Codes with accented merchant names now get this warning.
+- `validate` warns with the new code `cleaned` when line breaks or zero-width
+  characters were removed from inside the payload rather than from its ends: the
+  cleaned text can parse differently from what a payment app scans.
+- A second national QRIS template (`ID.CO.QRIS.WWW`) is an error with the new code
+  `multiple-qris`: `decode` showed one NMID while a payment app may use the other.
+- A merchant name in tag 64.01 that differs from tag 59 is a warning with the new code
+  `alternate-name`, since some apps show it instead.
+- A tip prompt or convenience fee (tags 55 to 57) is now a warning with code `fee`
+  stating what the payer is charged on top of the amount. Inconsistent fee tags remain
+  `fee` errors.
+- `toDynamic` refuses tag 62 labels that hold control or invisible characters.
+- CLI: values from the payload are printed with control, invisible and bidi characters
+  written as `\u{...}`; `--json` output also escapes them (the parsed JSON is unchanged).
+- Web app: the check result shows such characters as `[U+202E]`, shows the tip or fee
+  next to the amount, shows an amount that is not plain digits as written (not
+  `"100.000"` as Rp 100), and shows the alternate-language merchant name.
+- Web app: the built page has a Content Security Policy (own-origin scripts, styles and
+  images only, no network requests); the print buttons no longer use inline handlers.
+- Web app: a very long pasted price-list line no longer freezes the page.
+- Pages workflow: the build job no longer holds `pages: write` or `id-token: write`;
+  both workflows check out without persisting the token and install with
+  `npm ci --ignore-scripts`.
+
 ### Fixed
 
 - `decode`, `explain` and `fieldName` no longer return built-in object properties for
