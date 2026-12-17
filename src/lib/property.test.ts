@@ -69,12 +69,16 @@ const fee = fc.option(
   { nil: undefined },
 );
 
+/** Issues other than the non-ASCII warnings a generated name or city may cause. */
+const unexpected = (payload: string) =>
+  validate(payload).filter((i) => !(i.level === "warning" && i.code === "characters" && (i.tag === "59" || i.tag === "60")));
+
 describe("properties", () => {
   it("a generated static QRIS is valid and decodes to what was put in", () => {
     fc.assert(
       fc.property(merchant, (m) => {
         const payload = build(m);
-        expect(validate(payload)).toEqual([]);
+        expect(unexpected(payload)).toEqual([]);
         const info = decode(payload);
         expect(info).toMatchObject({ merchantName: m.name, merchantCity: m.city, nmid: m.nmid, categoryCode: m.mcc });
         expect(info.postalCode).toBe(m.postal ?? undefined);
@@ -107,7 +111,7 @@ describe("properties", () => {
       fc.property(merchant, amount, fee, (m, amt, f) => {
         const original = build(m);
         const dynamic = toDynamic(original, { amount: amt, fee: f });
-        expect(validate(dynamic)).toEqual([]);
+        expect(unexpected(dynamic)).toEqual([]);
         const info = decode(dynamic);
         expect(info.initiation).toBe("dynamic");
         expect(info.amount).toBe(formatAmount(amt));

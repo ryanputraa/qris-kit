@@ -90,7 +90,9 @@ export type IssueCode =
   | "dynamic-no-amount"
   | "fee"
   | "crc"
-  | "crc-case";
+  | "crc-case"
+  | "characters"
+  | "cleaned";
 
 /** One problem found by {@link validate}. */
 export interface Issue {
@@ -144,6 +146,22 @@ const MANDATORY: ReadonlyArray<readonly [string, string]> = [
 const MAX_LENGTH: Readonly<Record<string, number>> = { "59": 25, "60": 15, "61": 10 };
 
 const isAccountTag = (id: string): boolean => Number(id) >= 26 && Number(id) <= 51;
+
+/**
+ * Control characters, format characters (bidi overrides such as U+202E, zero-width
+ * characters), lone surrogates and line or paragraph separators: none belongs in a
+ * QRIS, and they can make a value display differently from what it holds.
+ */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+
+/** Anything outside printable ASCII, the character set EMVCo allows outside tag 64. */
+const NON_ASCII = /[^\x20-\x7E]/u;
+
+/** What {@link cleanPayload} removes at the ends of a payload (it also trims spaces). */
+const EDGE = /[\s\u200B-\u200D\u2060]/;
+
+const codePoint = (char: string): string =>
+  `U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 
 function readCrc(fields: readonly TlvField[], payload: string): QrisInfo["crc"] {
   const last = fields[fields.length - 1];
@@ -254,6 +272,34 @@ function checkAmountValue(tag: string, label: string, value: string, issues: Iss
   }
 }
 
+/**
+ * Flag characters that let a value look different from what it holds: invisible and
+ * control characters are errors; other non-ASCII characters (look-alike letters, odd
+ * spaces) are warnings, since payment apps may also count their length differently
+ * and so read the rest of the code differently.
+ */
+function checkCharacters(path: string, value: string, issues: Issue[], unicodeAllowed = false): void {
+  const hidden = INVISIBLE.exec(value)?.[0];
+  if (hidden !== undefined) {
+    issues.push({
+      level: "error",
+      code: "characters",
+      tag: path,
+      message: `Field ${path} contains an invisible or control character (${codePoint(hidden)}) that can make it display differently from what it holds.`,
+    });
+    return;
+  }
+  const other = unicodeAllowed ? undefined : NON_ASCII.exec(value)?.[0];
+  if (other !== undefined) {
+    issues.push({
+      level: "warning",
+      code: "characters",
+      tag: path,
+      message: `Field ${path} contains a non-ASCII character (${codePoint(other)} "${other}"); EMVCo allows only plain ASCII here, and payment apps may read it, and the length of the field, differently.`,
+    });
+  }
+}
+
 function checkTemplate(field: TlvField, issues: Issue[]): void {
   const { id, children } = field;
   if (!children) {
@@ -275,6 +321,7 @@ function checkTemplate(field: TlvField, issues: Issue[]): void {
     if (child.value === "") {
       issues.push({ level: "error", code: "empty", tag: path, message: `Sub-field ${path} is empty.` });
     }
+    checkCharacters(path, child.value, issues, id === "64" && (child.id === "01" || child.id === "02"));
     const n = Number(child.id);
     if (id === "62" && n >= 1 && n <= 8 && charLength(child.value) > 25) {
       issues.push({
@@ -364,6 +411,7 @@ function checkField(field: TlvField, issues: Issue[]): void {
     });
   }
   if (isTemplate(id)) checkTemplate(field, issues);
+  else checkCharacters(id, value, issues);
 }
 
 function checkFee(fields: readonly TlvField[], issues: Issue[]): void {
@@ -376,6 +424,15 @@ function checkFee(fields: readonly TlvField[], issues: Issue[]): void {
   if (has("57") && tip !== "03") error("57", "Tag 57 (percentage fee) is only allowed when tag 55 is 03.");
   if (tip === "02" && !has("56")) error("56", "Tag 55 is 02 (fixed fee) but tag 56 is missing.");
   if (tip === "03" && !has("57")) error("57", "Tag 55 is 03 (percentage fee) but tag 57 is missing.");
+}
+
+/** Whether {@link cleanPayload} removed characters from inside the payload, not just its ends. */
+function removedInside(payload: string, clean: string): boolean {
+  let start = 0;
+  let end = payload.length;
+  while (start < end && EDGE.test(payload.charAt(start))) start++;
+  while (end > start && EDGE.test(payload.charAt(end - 1))) end--;
+  return payload.slice(start, end) !== clean;
 }
 
 /**
@@ -397,6 +454,14 @@ export function validate(payload: string): Issue[] {
     return [{ level: "error", code: "malformed", message: `Not a valid QR payload: ${(err as Error).message}.` }];
   }
   const issues: Issue[] = [];
+  if (removedInside(payload, clean)) {
+    issues.push({
+      level: "warning",
+      code: "cleaned",
+      message:
+        "Line breaks or invisible characters inside the payload were removed before checking. That is normal for text copied from a chat, but a code read straight from a QR image should not contain them: a payment app would read it differently.",
+    });
+  }
   const ids = fields.map((f) => f.id);
   const crcLast = ids[ids.length - 1] === "63";
 
@@ -542,6 +607,9 @@ function updateAdditional(fields: TlvField[], opts: DynamicOptions): TlvField[] 
     }
     if (charLength(value) > 25) {
       throw new RangeError(`Tag 62.${id} allows at most 25 characters; got ${charLength(value)}.`);
+    }
+    if (INVISIBLE.test(value)) {
+      throw new RangeError(`Tag 62.${id} must not contain control or invisible characters.`);
     }
     children = upsert(children, { id, value });
   }

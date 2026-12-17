@@ -122,7 +122,7 @@ describe("issueText", () => {
   const all: IssueCode[] = [
     "malformed", "order", "missing", "duplicate", "empty", "format", "length", "template", "no-account",
     "not-qris", "nmid", "initiation", "currency", "country", "amount", "static-amount",
-    "dynamic-no-amount", "fee", "crc", "crc-case",
+    "dynamic-no-amount", "fee", "crc", "crc-case", "characters", "cleaned",
   ];
 
   it.each(all)("has Indonesian text for %s", (code) => {
@@ -136,6 +136,8 @@ describe("issueText", () => {
     expect(issueText({ level: "error", code: "order", message: "", tag: "63" })).toContain("paling akhir");
     expect(issueText({ level: "warning", code: "amount", message: "", tag: "54" })).toContain("tidak lazim");
     expect(issueText({ level: "error", code: "empty", message: "", tag: "99" })).toBe("Field 99 kosong.");
+    expect(issueText({ level: "error", code: "characters", message: "", tag: "59" })).toContain("tersembunyi");
+    expect(issueText({ level: "warning", code: "characters", message: "", tag: "59" })).toContain("di luar ASCII");
   });
 
   it.each([

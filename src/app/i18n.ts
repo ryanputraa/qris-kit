@@ -70,6 +70,12 @@ export function issueText(issue: Issue): string {
       return "Checksum (CRC) tidak cocok: kode ini berubah atau salah ketik. Jangan dicetak.";
     case "crc-case":
       return "CRC ditulis dengan huruf kecil; standar memakai huruf besar.";
+    case "characters":
+      return issue.level === "error"
+        ? `${capital(f)} berisi karakter tersembunyi atau karakter kontrol. Teks yang tampil bisa berbeda dari isinya. Jangan dipakai.`
+        : `${capital(f)} berisi huruf atau tanda di luar ASCII biasa (misalnya huruf mirip dari abjad lain). Aplikasi pembayaran bisa membacanya berbeda.`;
+    case "cleaned":
+      return "Ada baris baru atau karakter tak terlihat di tengah kode, dan sudah dibuang sebelum dicek. Wajar untuk teks yang disalin dari chat; tidak wajar untuk kode dari gambar QR.";
   }
 }
 

@@ -39,7 +39,9 @@ describe("decode", () => {
   it("ignores line breaks, zero-width spaces and a BOM from copy and paste", () => {
     const messy = `﻿  ${SAMPLE_STATIC.slice(0, 20)}\r\n${SAMPLE_STATIC.slice(20, 40)}​${SAMPLE_STATIC.slice(40)}  `;
     expect(decode(messy).crc.valid).toBe(true);
-    expect(validate(messy)).toEqual([]);
+    expect(validate(messy)).toEqual([expect.objectContaining({ level: "warning", code: "cleaned" })]);
+    // Only at the ends: nothing worth a warning.
+    expect(validate(`\uFEFF \u200B${SAMPLE_STATIC}\r\n\u200B `)).toEqual([]);
   });
 
   it("reads the alternate-language template (64) and unknown tag 62 sub-fields", () => {
@@ -179,8 +181,54 @@ describe("validate", () => {
   });
 
   it("counts characters, not bytes, for length limits", () => {
-    // 25 characters but 30 bytes in UTF-8: within the limit.
-    expect(validate(sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", encodeField("59", "É".repeat(5) + "A".repeat(20)))))).toEqual([]);
+    // 25 characters but 30 bytes in UTF-8: within the limit, though not plain ASCII.
+    expect(validate(sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", encodeField("59", "É".repeat(5) + "A".repeat(20)))))).toEqual([
+      expect.objectContaining({ level: "warning", code: "characters", tag: "59" }),
+    ]);
+  });
+
+  // Regression: a bidi override made the merchant name display reversed, and the code
+  // was still reported as sound.
+  it.each([
+    ["right-to-left override", "TOKO A\u202Eoknab", "U+202E"],
+    ["left-to-right mark", "TOKO\u200E ASLI", "U+200E"],
+    ["terminal escape sequence", "TOKO \u001b[2KASLI", "U+001B"],
+    ["C1 control", "TOKO \u009bASLI", "U+009B"],
+    ["soft hyphen", "TOKO AS\u00ADLI", "U+00AD"],
+    ["line separator", "TOKO\u2028ASLI", "U+2028"],
+    ["lone surrogate", "TOKO \uD800ASLI", "U+D800"],
+  ])("rejects a merchant name with a %s", (_, name, point) => {
+    const payload = sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", encodeField("59", name)));
+    expect(validate(payload)).toContainEqual(
+      expect.objectContaining({ level: "error", code: "characters", tag: "59", message: expect.stringContaining(point) }),
+    );
+    expect(() => toDynamic(payload, { amount: 1 })).toThrow(QrisError);
+  });
+
+  it("checks the characters of sub-fields too", () => {
+    const nmid = sampleWith((b) =>
+      b.replace(
+        "51440014ID.CO.QRIS.WWW0215ID10290000000010303UMI",
+        encodeField("51", encodeField("00", "ID.CO.QRIS.WWW") + encodeField("02", "ID1029\u2066000000001") + encodeField("03", "UMI")),
+      ),
+    );
+    expect(validate(nmid)).toContainEqual(expect.objectContaining({ level: "error", code: "characters", tag: "51.02" }));
+    // Cyrillic "А" looks like a Latin "A".
+    const lookalike = sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", encodeField("59", "TOKO KOPI CОNTOH")));
+    expect(validate(lookalike)).toEqual([expect.objectContaining({ level: "warning", code: "characters", tag: "59" })]);
+    // The alternate-language name may use any script, but never invisible characters.
+    const lang = (name: string) => sampleWith((b) => b + encodeField("64", encodeField("00", "ZH") + encodeField("01", name)));
+    expect(validate(lang("咖啡店")).map((i) => i.code)).not.toContain("characters");
+    expect(validate(lang("咖啡\u202E店"))).toContainEqual(expect.objectContaining({ level: "error", code: "characters", tag: "64.01" }));
+  });
+
+  // Regression: invisible characters inside a field were silently dropped before
+  // parsing, so the checker read a different code from the one a payment app scans.
+  it("warns when characters are removed from inside the payload", () => {
+    // Raw: 59 = "ABC" + 5 zero-width spaces, then tag 65 = "Z". Cleaned: 59 = "ABC6501Z".
+    const raw = sampleWith((b) => b.replace("5916TOKO KOPI CONTOH", `5908ABC${"\u200B".repeat(5)}6501Z`));
+    expect(decode(raw).merchantName).toBe("ABC6501Z");
+    expect(validate(raw)).toContainEqual(expect.objectContaining({ level: "warning", code: "cleaned" }));
   });
 
   // Regression: zero-length fields were accepted.
@@ -295,6 +343,11 @@ describe("toDynamic", () => {
     const payload = toDynamic(SAMPLE_STATIC, { amount: 1, billNumber: "" });
     expect(validate(payload)).toEqual([]);
     expect(decode(payload).additional).toEqual({ terminalLabel: "KASIR01" });
+  });
+
+  it("refuses labels with control or invisible characters", () => {
+    expect(() => toDynamic(SAMPLE_STATIC, { amount: 1, billNumber: "INV\n42" })).toThrow(/invisible/);
+    expect(() => toDynamic(SAMPLE_STATIC, { amount: 1, terminalLabel: "K\u202E1" })).toThrow(/invisible/);
   });
 
   it("refuses labels that do not fit", () => {
