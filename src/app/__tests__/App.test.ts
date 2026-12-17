@@ -6,6 +6,7 @@ import { SAMPLE_STATIC } from "../../lib/fixtures.js";
 import App from "../App.vue";
 import { amountErrorText, issueText } from "../i18n";
 import { splitLine } from "../items";
+import { fileName } from "../qr";
 
 async function settle() {
   for (let i = 0; i < 5; i++) await flushPromises();
@@ -161,5 +162,16 @@ describe("splitLine", () => {
     ["Tanpa harga", "Tanpa harga", ""],
   ])("%j", (line, name, price) => {
     expect(splitLine(line)).toEqual({ name, price });
+  });
+});
+
+describe("fileName", () => {
+  it.each([
+    [["qris", "TOKO KOPI CONTOH", "25000"], "qris-toko-kopi-contoh-25000.png"],
+    [["qris", "KOPI SÉDAP", "25000.5"], "qris-kopi-sedap-25000-5.png"],
+    [["qris", "Café Ñandú"], "qris-cafe-nandu.png"],
+    [["咖啡店"], "qris.png"],
+  ])("%j", (parts, name) => {
+    expect(fileName(...parts)).toBe(name);
   });
 });
