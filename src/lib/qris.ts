@@ -1,7 +1,7 @@
 import { MAX_AMOUNT_LENGTH, formatAmount, formatPercent } from "./amount.js";
 import { cleanPayload } from "./clean.js";
 import { crc16 } from "./crc.js";
-import { ADDITIONAL_KEYS, MERCHANT_CRITERIA, QRIS_GLOBAL_ID } from "./spec.js";
+import { ADDITIONAL_KEYS, lookup, MERCHANT_CRITERIA, QRIS_GLOBAL_ID } from "./spec.js";
 import { charLength, encodeTlv, findField, isTemplate, parseTlv, type TlvField } from "./tlv.js";
 
 /** Tag 01: `11` is a static code (payer enters the amount), `12` a dynamic one. */
@@ -198,7 +198,7 @@ export function decode(payload: string): QrisInfo {
   const qris = accounts.find((a) => a.globalId === QRIS_GLOBAL_ID);
   const additional: Record<string, string> = {};
   for (const child of findField(fields, "62")?.children ?? []) {
-    additional[ADDITIONAL_KEYS[child.id] ?? `tag${child.id}`] = child.value;
+    additional[lookup(ADDITIONAL_KEYS, child.id) ?? `tag${child.id}`] = child.value;
   }
   const language = findField(fields, "64")?.children;
   const poi = value("01");
@@ -215,7 +215,7 @@ export function decode(payload: string): QrisInfo {
     fee: readFee(fields),
     nmid: qris?.merchantId,
     criteria: qris?.criteria,
-    criteriaLabel: qris?.criteria ? MERCHANT_CRITERIA[qris.criteria] : undefined,
+    criteriaLabel: qris?.criteria ? lookup(MERCHANT_CRITERIA, qris.criteria) : undefined,
     accounts,
     additional,
     alternateLanguage: language

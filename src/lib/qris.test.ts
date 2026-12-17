@@ -54,6 +54,16 @@ describe("decode", () => {
     expect(validate(payload)).toEqual([]);
   });
 
+  it("does not label a business size that only matches an inherited object property", () => {
+    for (const criteria of ["toString", "constructor", "__proto__"]) {
+      const national = (c: string) =>
+        encodeField("51", encodeField("00", "ID.CO.QRIS.WWW") + encodeField("02", "ID1029000000001") + encodeField("03", c));
+      const info = decode(sampleWith((b) => b.replace(national("UMI"), national(criteria))));
+      expect(info.criteria).toBe(criteria);
+      expect(info).not.toHaveProperty("criteriaLabel");
+    }
+  });
+
   it("decodes each tip indicator", () => {
     expect(decode(toDynamic(SAMPLE_STATIC, { amount: 1, fee: { type: "prompt" } })).fee).toEqual({ type: "prompt" });
     expect(decode(toDynamic(SAMPLE_STATIC, { amount: 1, fee: { type: "fixed", value: "500" } })).fee).toEqual({

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SAMPLE_STATIC } from "./fixtures.js";
 import { toDynamic } from "./qris.js";
 import { explain, fieldName } from "./spec.js";
+import { sampleWith } from "./test-helpers.js";
+import { encodeField } from "./tlv.js";
 
 describe("explain", () => {
   it("names every field and sub-field in payload order", () => {
@@ -33,6 +35,24 @@ describe("explain", () => {
     expect(fields.find((f) => f.id === "53")?.meaning).toBe("IDR, Indonesian rupiah");
     expect(fields.find((f) => f.id === "55")?.meaning).toBe("fixed convenience fee in tag 56");
     expect(fields.find((f) => f.id === "62")?.children?.[0]).toMatchObject({ path: "62.07", name: "Terminal Label", length: 7 });
+  });
+
+  it("gives no meaning for values that only match inherited object properties", () => {
+    const national = (c: string) =>
+      encodeField("51", encodeField("00", "ID.CO.QRIS.WWW") + encodeField("02", "ID1029000000001") + encodeField("03", c));
+    const payload = sampleWith((b) =>
+      b.replace(national("UMI"), national("toString")).replace("5303360", `5303360${encodeField("55", "constructor")}`),
+    );
+    const fields = explain(payload);
+    expect(fields.find((f) => f.id === "55")?.value).toBe("constructor");
+    expect(fields.find((f) => f.id === "55")).not.toHaveProperty("meaning");
+    const criteria = fields.find((f) => f.id === "51")?.children?.find((c) => c.id === "03");
+    expect(criteria?.value).toBe("toString");
+    expect(criteria).not.toHaveProperty("meaning");
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("fieldName(%j) is Unknown", (id) => {
+    expect(fieldName(id)).toBe("Unknown");
   });
 
   it.each([

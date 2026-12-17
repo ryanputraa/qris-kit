@@ -10,6 +10,14 @@ export const MERCHANT_CRITERIA: Readonly<Record<string, string>> = {
   URE: "Usaha Reguler",
 };
 
+/**
+ * Look a key up in one of the tables below. Only the table's own entries count, so a
+ * value such as `"toString"` read from a payload does not find an inherited property.
+ */
+export function lookup(table: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** Globally unique identifier of the national QRIS template, which carries the NMID. */
 export const QRIS_GLOBAL_ID = "ID.CO.QRIS.WWW";
 
@@ -82,7 +90,7 @@ export const ADDITIONAL_KEYS: Readonly<Record<string, string>> = {
 export function fieldName(id: string, parent?: string): string {
   const n = Number(id);
   if (parent === undefined) {
-    const known = ROOT_NAMES[id];
+    const known = lookup(ROOT_NAMES, id);
     if (known) return known;
     if (n >= 2 && n <= 25) return "Merchant Account Information (card network)";
     if (n >= 26 && n <= 51) return "Merchant Account Information";
@@ -91,12 +99,13 @@ export function fieldName(id: string, parent?: string): string {
     return "Unknown";
   }
   const p = Number(parent);
-  if (p >= 26 && p <= 51) return ACCOUNT_CHILD_NAMES[id] ?? "Payment network specific";
+  if (p >= 26 && p <= 51) return lookup(ACCOUNT_CHILD_NAMES, id) ?? "Payment network specific";
   if (parent === "62") {
-    if (ADDITIONAL_CHILD_NAMES[id]) return ADDITIONAL_CHILD_NAMES[id];
+    const known = lookup(ADDITIONAL_CHILD_NAMES, id);
+    if (known) return known;
     return n >= 50 ? "Payment system specific template" : "Reserved for future use";
   }
-  if (parent === "64") return LANGUAGE_CHILD_NAMES[id] ?? "Reserved for future use";
+  if (parent === "64") return lookup(LANGUAGE_CHILD_NAMES, id) ?? "Reserved for future use";
   if (id === "00") return "Globally Unique Identifier";
   return "Context specific data";
 }
@@ -111,9 +120,9 @@ function meaning(id: string, value: string, parent?: string): string | undefined
       case "58":
         return value === "ID" ? "Indonesia" : undefined;
       case "55":
-        return (
-          { "01": "payer is asked for a tip", "02": "fixed convenience fee in tag 56", "03": "percentage fee in tag 57" }[value] ??
-          undefined
+        return lookup(
+          { "01": "payer is asked for a tip", "02": "fixed convenience fee in tag 56", "03": "percentage fee in tag 57" },
+          value,
         );
       default:
         return undefined;
@@ -121,7 +130,7 @@ function meaning(id: string, value: string, parent?: string): string | undefined
   }
   const p = Number(parent);
   if (p >= 26 && p <= 51) {
-    if (id === "03") return MERCHANT_CRITERIA[value];
+    if (id === "03") return lookup(MERCHANT_CRITERIA, value);
     if (id === "00" && value === QRIS_GLOBAL_ID) return "national QRIS template; sub-tag 02 is the NMID";
   }
   return undefined;
