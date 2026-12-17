@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SAMPLE_STATIC } from "../lib/fixtures.js";
 import { decode, toDynamic } from "../lib/index.js";
-import { sampleWith } from "../lib/test-helpers.js";
+import { encodeField, sampleWith } from "../lib/test-helpers.js";
 import { run, USAGE } from "./run.js";
 
 function cli(args: string[], stdin = "") {
@@ -65,6 +65,24 @@ describe("cli", () => {
   it("exits 0 when there are only warnings", () => {
     const foreign = cli(["check", sampleWith((b) => b.replace("5802ID", "5802SG"))]);
     expect(foreign).toEqual({ status: 0, out: "WARNING [58]: Country SG is not ID (Indonesia).", err: "" });
+  });
+
+  // Regression: values from the payload went to the terminal as they were, so a crafted
+  // merchant name could send escape sequences or reverse the displayed text.
+  it("escapes control, invisible and bidi characters from the payload", () => {
+    const crafted = sampleWith((b) =>
+      b.replace("5916TOKO KOPI CONTOH", encodeField("59", "TOKO\u001b[2K\u009b\u202EASLI\u200E")),
+    );
+    const raw = /[\u001b\u009b\u202e\u200e]/;
+    for (const args of [["decode", crafted], ["explain", crafted], ["check", crafted], ["decode", "--json", crafted], ["check", "--json", crafted]]) {
+      const { out } = cli(args);
+      expect(out, args.join(" ")).not.toMatch(raw);
+    }
+    const initiation = sampleWith((b) => b.replace("010211", "01021\u202E"));
+    expect(cli(["check", initiation]).out).toContain('is "1\\u{202E}"');
+    expect(cli(["decode", crafted]).out).toContain("TOKO\\u{1B}[2K\\u{9B}\\u{202E}ASLI\\u{200E}");
+    expect(JSON.parse(cli(["decode", "--json", crafted]).out).merchantName).toBe("TOKO\u001b[2K\u009b\u202EASLI\u200E");
+    expect(cli(["decode", "\u001b[31m"]).err).not.toMatch(raw);
   });
 
   it("reads the payload from standard input", () => {
